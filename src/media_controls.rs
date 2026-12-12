@@ -36,6 +36,8 @@ impl OsMediaBridge {
 
         let mut controls = MediaControls::new(config).ok()?;
         let (tx, rx) = mpsc::channel();
+        // Wake the UI so commands are handled even when idle repaints are off.
+        let repaint_ctx = frame.egui_ctx.clone();
 
         controls
             .attach(move |event: MediaControlEvent| {
@@ -50,6 +52,7 @@ impl OsMediaBridge {
                 };
                 if let Some(c) = cmd {
                     let _ = tx.send(c);
+                    repaint_ctx.request_repaint();
                 }
             })
             .ok()?;
