@@ -27,6 +27,34 @@ pub const SP_12: f32 = 12.0;
 pub const SP_16: f32 = 16.0;
 pub const RADIUS_SOFT: u8 = 6;
 
+// Motion tokens (seconds)
+pub const ANIM_HOVER: f32 = 0.12;
+pub const ANIM_SLIDE: f32 = 0.22;
+
+/// `secs`, or 0 when the user turned animations off (style.animation_time == 0).
+pub fn anim(ctx: &egui::Context, secs: f32) -> f32 {
+    if ctx.style().animation_time == 0.0 { 0.0 } else { secs }
+}
+
+/// Eased 0→1 progress since `start` (ctx time). Requests frames only while running,
+/// so finished animations cost nothing when the app is idle.
+pub fn progress(ctx: &egui::Context, start: f64, duration: f32) -> f32 {
+    let duration = anim(ctx, duration);
+    if duration == 0.0 {
+        return 1.0;
+    }
+    let t = ((ctx.input(|i| i.time) - start) as f32 / duration).clamp(0.0, 1.0);
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    egui::emath::easing::cubic_out(t)
+}
+
+/// 0→1 hover fade for a widget.
+pub fn hover_t(ui: &egui::Ui, response: &Response) -> f32 {
+    ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), anim(ui.ctx(), ANIM_HOVER))
+}
+
 pub struct TagEditorState {
     pub loaded_track_path: Option<PathBuf>,
     pub title: String,
@@ -147,27 +175,20 @@ pub fn hardware_button(
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     button_info(&response, label);
-    let painter = ui.painter();
 
     let is_pressed = response.is_pointer_button_down_on() || active;
+    let hover = hover_t(ui, &response);
+    let painter = ui.painter();
     let bg = if active {
         Color32::from_rgb(28, 34, 48)
-    } else if response.hovered() {
-        Color32::from_rgb(56, 60, 86)
     } else {
-        Color32::from_rgb(44, 47, 68)
+        Color32::from_rgb(44, 47, 68).lerp_to_gamma(Color32::from_rgb(56, 60, 86), hover)
     };
 
     painter.rect_filled(rect, 1.0_f32, bg);
     paint_bevel(painter, rect, is_pressed);
 
-    let text_color = if active {
-        accent
-    } else if response.hovered() {
-        Color32::WHITE
-    } else {
-        Color32::LIGHT_GRAY
-    };
+    let text_color = if active { accent } else { Color32::LIGHT_GRAY.lerp_to_gamma(Color32::WHITE, hover) };
 
     let offset = if is_pressed { Vec2::new(1.0, 1.0) } else { Vec2::ZERO };
     painter.text(
@@ -301,35 +322,50 @@ pub fn round_play_button(ui: &mut egui::Ui, diameter: f32, playing: bool) -> Res
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
     let icon = if playing { Icon::Pause } else { Icon::Play };
     button_info(&response, icon.label());
-    let fill = if response.is_pointer_button_down_on() {
+    let hover = hover_t(ui, &response);
+    let pressed = response.is_pointer_button_down_on();
+    let fill = if pressed {
         Color32::from_rgb(24, 150, 68)
-    } else if response.hovered() {
-        Color32::from_rgb(30, 215, 96)
     } else {
-        SPOTIFY_EMERALD
+        SPOTIFY_EMERALD.lerp_to_gamma(Color32::from_rgb(30, 215, 96), hover)
     };
+    let radius = diameter * 0.5 * if pressed { 0.94 } else { 1.0 + 0.04 * hover };
     let painter = ui.painter();
     if playing {
-        painter.circle_stroke(rect.center(), diameter * 0.5 + 2.5, Stroke::new(1.0_f32, SPOTIFY_EMERALD.gamma_multiply(0.5)));
+        // Breathing ring; frames are already being requested while audio plays.
+        let breath = if ui.style().animation_time == 0.0 { 0.5 } else { (ui.input(|i| i.time) as f32 * 2.4).sin() * 0.5 + 0.5 };
+        painter.circle_stroke(
+            rect.center(),
+            diameter * 0.5 + 2.0 + 1.5 * breath,
+            Stroke::new(1.0_f32, SPOTIFY_EMERALD.gamma_multiply(0.25 + 0.35 * breath)),
+        );
     }
-    painter.circle_filled(rect.center(), diameter * 0.5, fill);
-    paint_icon(painter, rect, icon, Color32::BLACK);
+    painter.circle_filled(rect.center(), radius, fill);
+    paint_icon(painter, Rect::from_center_size(rect.center(), Vec2::splat(radius * 2.0)), icon, Color32::BLACK);
     paint_focus(ui, &response, (diameter * 0.5) as u8);
     response
 }
 
-/// Flat navigation row: hover tint, selected tint + 3 px accent bar on the left.
+/// Fading hover/selection background for list rows. The accent bar is painted by
+/// the caller so it can slide between rows.
+pub fn paint_row_bg(ui: &egui::Ui, response: &Response, selected: bool) {
+    let sel = ui.ctx().animate_bool_with_time(response.id.with("sel"), selected, anim(ui.ctx(), ANIM_SLIDE));
+    let hover = hover_t(ui, response) * (1.0 - sel);
+    if sel > 0.0 {
+        ui.painter().rect_filled(response.rect, 3, SELECT_BG.gamma_multiply(sel));
+    }
+    if hover > 0.0 {
+        ui.painter().rect_filled(response.rect, 3, HOVER_BG.gamma_multiply(hover));
+    }
+}
+
+/// Flat navigation row with fading hover/selection tint.
 pub fn nav_row(ui: &mut egui::Ui, label: &str, trailing: &str, selected: bool, accent: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
+    paint_row_bg(ui, &response, selected);
     let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, 3, SELECT_BG);
-        painter.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 1, accent);
-    } else if response.hovered() {
-        painter.rect_filled(rect, 3, HOVER_BG);
-    }
-    let text_color = if selected || response.hovered() { Color32::WHITE } else { Color32::LIGHT_GRAY };
+    let text_color = Color32::LIGHT_GRAY.lerp_to_gamma(Color32::WHITE, if selected { 1.0 } else { hover_t(ui, &response) });
     painter.text(
         egui::pos2(rect.left() + SP_12, rect.center().y),
         egui::Align2::LEFT_CENTER,
@@ -432,7 +468,6 @@ pub fn emerald_slider(
 ) -> Response {
     let height = 16.0_f32;
     let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
-    let painter = ui.painter();
 
     if response.dragged() || response.clicked() {
         if let Some(pos) = response.interact_pointer_pos() {
@@ -444,8 +479,10 @@ pub fn emerald_slider(
 
     let ratio = if max_val > 0.0 { (*value / max_val).clamp(0.0, 1.0) } else { 0.0 };
     let active = response.hovered() || response.dragged();
+    let grow = ui.ctx().animate_bool_responsive(response.id.with("grow"), active);
+    let painter = ui.painter();
 
-    let track_h = if active { 6.0 } else { 4.0 };
+    let track_h = 4.0 + 2.0 * grow;
     let track_rect = Rect::from_min_max(
         Pos2::new(rect.left(), rect.center().y - track_h * 0.5),
         Pos2::new(rect.right(), rect.center().y + track_h * 0.5),
@@ -454,10 +491,10 @@ pub fn emerald_slider(
 
     let fill_x = rect.left() + rect.width() * ratio;
     let fill_rect = Rect::from_min_max(track_rect.min, Pos2::new(fill_x, track_rect.max.y));
-    painter.rect_filled(fill_rect, 3, if active { SPOTIFY_EMERALD } else { fill_color });
+    painter.rect_filled(fill_rect, 3, fill_color.lerp_to_gamma(SPOTIFY_EMERALD, grow));
 
-    if active {
-        painter.circle_filled(Pos2::new(fill_x, rect.center().y), 6.0, Color32::WHITE);
+    if grow > 0.0 {
+        painter.circle_filled(Pos2::new(fill_x, rect.center().y), 6.0 * grow, Color32::WHITE);
     }
     response
 }
@@ -649,4 +686,24 @@ pub fn render_tag_editor_drawer(
         save_requested = true;
     }
     save_requested && dirty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_runs_then_finishes_and_honors_reduced_motion() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |_| {});
+        let now = ctx.input(|i| i.time);
+        assert_eq!(progress(&ctx, now, 0.5), 0.0, "just started");
+        let mid = progress(&ctx, now - 0.25, 0.5);
+        assert!(mid > 0.5 && mid < 1.0, "eased-out midpoint is past half: {mid}");
+        assert_eq!(progress(&ctx, now - 1.0, 0.5), 1.0, "finished animations stay at 1");
+
+        ctx.all_styles_mut(|s| s.animation_time = 0.0);
+        assert_eq!(progress(&ctx, now, 0.5), 1.0, "reduced motion jumps to the end");
+        assert_eq!(anim(&ctx, 0.2), 0.0);
+    }
 }

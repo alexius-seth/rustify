@@ -2,6 +2,7 @@
 
 mod audio;
 mod library;
+mod lyrics;
 mod media_controls;
 mod models;
 mod storage;
@@ -11,6 +12,7 @@ mod views;
 use audio::AudioEngine;
 use eframe::egui::{self, Color32, ColorImage, Key, Stroke, TextureHandle, TextureOptions};
 use media_controls::{HardwareMediaCmd, OsMediaBridge};
+use lyrics::LyricsData;
 use models::{ListenTracker, PlaybackState, Playlist, RepeatMode, Track};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -51,6 +53,10 @@ enum Action {
     AddToPlaylist(usize, PathBuf),
     RemoveFromPlaylist(usize, PathBuf),
     RemoveFromLibrary(PathBuf),
+    /// Lyrics actions target the playing track.
+    LyricsUpload,
+    LyricsSave { embed: bool },
+    LyricsClear,
 }
 
 const AUDIO_EXTS: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac"];
@@ -111,6 +117,10 @@ fn apply_hybrid_theme(ctx: &egui::Context) {
     // "follow system" preference a light Windows theme would swap in egui's light visuals.
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, visuals);
+
+    // One motion knob for the whole UI: 0 disables every transition (Windows "Show animations" off).
+    let animation_time = if storage::system_animations_enabled() { 0.15 } else { 0.0 };
+    ctx.all_styles_mut(|style| style.animation_time = animation_time);
 }
 
 fn format_secs(total_secs: u64) -> String {
@@ -271,7 +281,21 @@ struct RustifyApp {
     /// What the deck, LCD, queue position and listening stats follow.
     playing_path: Option<PathBuf>,
     playing_art: Option<Art>,
+    /// Previous cover, kept only while it crossfades out.
+    prev_art: Option<Art>,
+    art_changed_at: f64,
+    last_view: ActiveView,
+    view_entered_at: f64,
     spectrum_peaks: [f32; 16],
+    /// Playing track's lyrics; replaced (old one dropped) on every track change.
+    lyrics: Option<LyricsData>,
+    lyrics_open: bool,
+    lyrics_editing: bool,
+    lyrics_edit_buf: String,
+    lyrics_msg: String,
+    /// Auto-scroll pauses until this time after the user scrolls by hand.
+    lyrics_scroll_hold_until: f64,
+    lyrics_last_active: Option<usize>,
     confirm_delete: Option<usize>,
     stats_cache: Option<StatsCache>,
     thumbs: ThumbCache,
@@ -323,7 +347,18 @@ impl RustifyApp {
             selected_cover: None,
             playing_path: None,
             playing_art: None,
+            prev_art: None,
+            art_changed_at: 0.0,
+            last_view: ActiveView::AllSongs,
+            view_entered_at: 0.0,
             spectrum_peaks: [0.0; 16],
+            lyrics: None,
+            lyrics_open: false,
+            lyrics_editing: false,
+            lyrics_edit_buf: String::new(),
+            lyrics_msg: String::new(),
+            lyrics_scroll_hold_until: 0.0,
+            lyrics_last_active: None,
             confirm_delete: None,
             stats_cache: None,
             thumbs: ThumbCache::default(),
@@ -483,8 +518,17 @@ impl RustifyApp {
             return;
         };
 
+        // Repeat-one replays keep their art; a new track crossfades from the old cover.
+        if self.playing_path.as_deref() != Some(path) {
+            self.prev_art = self.playing_art.take();
+            self.playing_art = Self::load_cover(ctx, "playing_cover", &track.path);
+            self.art_changed_at = ctx.input(|i| i.time);
+            self.lyrics = lyrics::load_lyrics_for_track(&track.path);
+            self.lyrics_editing = false;
+            self.lyrics_msg.clear();
+            self.lyrics_last_active = None;
+        }
         self.playing_path = Some(track.path.clone());
-        self.playing_art = Self::load_cover(ctx, "playing_cover", &track.path);
         self.selected_track_path = Some(track.path.clone());
         self.selected_cover = self.playing_art.as_ref().map(|a| a.tex.clone());
         self.listen.last_counted = None;
@@ -645,6 +689,9 @@ impl RustifyApp {
             }
             self.playing_path = None;
             self.playing_art = None;
+            self.prev_art = None;
+            self.lyrics = None;
+            self.lyrics_editing = false;
         }
         if self.selected_track_path.as_deref() == Some(path) {
             self.selected_track_path = None;
@@ -804,7 +851,80 @@ impl RustifyApp {
                 }
             }
             Action::RemoveFromLibrary(path) => self.remove_track_from_library(&path),
+            Action::LyricsUpload => {
+                let Some(track) = self.playing_path.clone() else { return };
+                let Some(src) = rfd::FileDialog::new().add_filter("Lyrics", &["lrc", "txt"]).pick_file() else {
+                    return;
+                };
+                let result = std::fs::read(&src)
+                    .map_err(|e| format!("Cannot read file: {e}"))
+                    .and_then(|bytes| {
+                        let text = String::from_utf8_lossy(&bytes);
+                        let data = lyrics::parse(&text).ok_or("That file has no lyrics in it")?;
+                        storage::save_user_lyrics(&track, &text, data.extension())
+                    });
+                self.finish_lyrics_change(result, "Lyrics imported");
+            }
+            Action::LyricsSave { embed } => {
+                let Some(track) = self.playing_path.clone() else { return };
+                let text = self.lyrics_edit_buf.trim().to_owned();
+                let mut result = match lyrics::parse(&text) {
+                    Some(data) => storage::save_user_lyrics(&track, &text, data.extension()),
+                    None => {
+                        storage::clear_user_lyrics(&track);
+                        Ok(())
+                    }
+                };
+                if embed && result.is_ok() {
+                    result = self.embed_lyrics(&track, &text);
+                }
+                if result.is_ok() {
+                    self.lyrics_editing = false;
+                }
+                self.finish_lyrics_change(result, if embed { "Saved and embedded in file" } else { "Lyrics saved" });
+            }
+            Action::LyricsClear => {
+                let Some(track) = self.playing_path.clone() else { return };
+                storage::clear_user_lyrics(&track);
+                self.finish_lyrics_change(Ok(()), "Rustify's copy removed");
+                if self.lyrics.is_some() {
+                    self.lyrics_msg = "Rustify's copy removed; showing the file's own lyrics".to_owned();
+                }
+            }
         }
+    }
+
+    fn finish_lyrics_change(&mut self, result: Result<(), String>, ok_msg: &str) {
+        self.lyrics_msg = match result {
+            Ok(()) => ok_msg.to_owned(),
+            Err(e) => format!("Error: {e}"),
+        };
+        if let Some(track) = &self.playing_path {
+            self.lyrics = lyrics::load_lyrics_for_track(track);
+            self.lyrics_last_active = None;
+        }
+    }
+
+    /// Writes the lyrics tag. The decoder holds the playing file open, so playback is
+    /// stopped for the write and resumed at the same position and play/pause state.
+    fn embed_lyrics(&mut self, track: &Path, text: &str) -> Result<(), String> {
+        let state = self.playback_state();
+        let pos = self.audio.as_ref().map(|a| a.position()).unwrap_or_default();
+        if let Some(audio) = &mut self.audio {
+            audio.stop();
+        }
+        let result = library::embed_lyrics(track, text);
+        if state != PlaybackState::Stopped {
+            if let Some(audio) = &mut self.audio {
+                if audio.play_file(track).is_ok() {
+                    audio.seek(pos);
+                    if state == PlaybackState::Paused {
+                        audio.toggle_play_pause();
+                    }
+                }
+            }
+        }
+        result
     }
 
     fn collect_input(&mut self, ctx: &egui::Context) {
@@ -901,25 +1021,29 @@ impl eframe::App for RustifyApp {
 
         self.render_deck(ctx, playing_track.as_ref(), playback_state, elapsed);
         self.render_sidebar(ctx, playing_track.as_ref(), playback_state, elapsed);
+        self.render_lyrics_panel(ctx, playing_track.as_ref(), elapsed);
 
-        if self.tag_drawer_open {
-            egui::TopBottomPanel::bottom("tag_editor_drawer")
-                .resizable(true)
-                .default_height(185.0)
-                .height_range(160.0..=360.0)
-                .frame(egui::Frame::new().fill(ui::SLATE_DARK).inner_margin(12.0))
-                .show(ctx, |ui| {
-                    let save_clicked = ui::render_tag_editor_drawer(
-                        ui,
-                        &mut self.tag_editor,
-                        selected_track.as_ref(),
-                        self.selected_cover.as_ref(),
-                    );
-                    if save_clicked {
-                        self.save_edited_tags(ctx);
-                    }
-                });
+        if self.active_view != self.last_view {
+            self.last_view = self.active_view;
+            self.view_entered_at = ctx.input(|i| i.time);
         }
+
+        egui::TopBottomPanel::bottom("tag_editor_drawer")
+            .resizable(true)
+            .default_height(185.0)
+            .height_range(160.0..=360.0)
+            .frame(egui::Frame::new().fill(ui::SLATE_DARK).inner_margin(12.0))
+            .show_animated(ctx, self.tag_drawer_open, |ui| {
+                let save_clicked = ui::render_tag_editor_drawer(
+                    ui,
+                    &mut self.tag_editor,
+                    selected_track.as_ref(),
+                    self.selected_cover.as_ref(),
+                );
+                if save_clicked {
+                    self.save_edited_tags(ctx);
+                }
+            });
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(CHARCOAL_BG).inner_margin(16.0))
@@ -983,7 +1107,18 @@ mod tests {
             selected_cover: None,
             playing_path: None,
             playing_art: None,
+            prev_art: None,
+            art_changed_at: 0.0,
+            last_view: ActiveView::AllSongs,
+            view_entered_at: 0.0,
             spectrum_peaks: [0.0; 16],
+            lyrics: None,
+            lyrics_open: false,
+            lyrics_editing: false,
+            lyrics_edit_buf: String::new(),
+            lyrics_msg: String::new(),
+            lyrics_scroll_hold_until: 0.0,
+            lyrics_last_active: None,
             confirm_delete: None,
             stats_cache: None,
             thumbs: ThumbCache::default(),

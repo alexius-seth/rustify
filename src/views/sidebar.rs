@@ -1,5 +1,5 @@
 use crate::models::{PlaybackState, Playlist, Track};
-use crate::ui::{self, HOVER_BG, PHOSPHOR_GREEN, SELECT_BG, SLATE_PANEL, SP_4, SP_8, SP_12, SPOTIFY_EMERALD, WINAMP_CYAN};
+use crate::ui::{self, PHOSPHOR_GREEN, SLATE_PANEL, SP_4, SP_8, SP_12, SPOTIFY_EMERALD, WINAMP_CYAN};
 use crate::{Action, ActiveView, RustifyApp, format_secs};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, Vec2, WidgetInfo, WidgetType};
 use std::time::Duration;
@@ -33,12 +33,16 @@ impl RustifyApp {
                 ui::section_label(ui, "LIBRARY");
                 ui.add_space(SP_4);
                 let count = self.tracks.len().to_string();
-                if ui::nav_row(ui, "All Songs", &count, self.active_view == ActiveView::AllSongs, SPOTIFY_EMERALD).clicked() {
+                let all = ui::nav_row(ui, "All Songs", &count, self.active_view == ActiveView::AllSongs, SPOTIFY_EMERALD);
+                let stats = ui::nav_row(ui, "Listening Stats", "", self.active_view == ActiveView::Stats, PHOSPHOR_GREEN);
+                // Row rects in selection-slot order: All Songs, Stats, then each playlist.
+                let mut slots = vec![all.rect, stats.rect];
+                if all.clicked() {
                     self.active_view = ActiveView::AllSongs;
                     self.search_query.clear();
                     self.renaming_playlist = false;
                 }
-                if ui::nav_row(ui, "Listening Stats", "", self.active_view == ActiveView::Stats, PHOSPHOR_GREEN).clicked() {
+                if stats.clicked() {
                     self.active_view = ActiveView::Stats;
                     self.renaming_playlist = false;
                 }
@@ -96,9 +100,11 @@ impl RustifyApp {
                 }
 
                 let max_pl_height = (ui.available_height() - 140.0).max(60.0);
-                egui::ScrollArea::vertical()
+                let scroll = egui::ScrollArea::vertical()
                     .max_height(max_pl_height)
                     .show(ui, |ui| self.render_sidebar_playlists(ctx, ui, playback_state));
+                slots.extend(scroll.inner);
+                self.paint_selection_bar(ui, &slots, scroll.inner_rect);
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     self.render_lcd(ui, content_w, playing, playback_state, elapsed);
@@ -153,9 +159,40 @@ impl RustifyApp {
         ui::paint_bevel(ui.painter(), rect, true);
     }
 
-    fn render_sidebar_playlists(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, playback_state: PlaybackState) {
+    /// One 3 px accent bar that slides between the selected rows. The animated value is a
+    /// slot index mapped onto this frame's row rects, so it eases between rows on selection
+    /// change but tracks scrolling without lag.
+    fn paint_selection_bar(&self, ui: &egui::Ui, slots: &[Rect], playlist_viewport: Rect) {
+        let target = match self.active_view {
+            ActiveView::AllSongs => 0,
+            ActiveView::Stats => 1,
+            ActiveView::Playlist(i) => 2 + i,
+        }
+        .min(slots.len().saturating_sub(1));
+        let ctx = ui.ctx();
+        let slot = ctx
+            .animate_value_with_time(egui::Id::new("sidebar_sel_slot"), target as f32, ui::anim(ctx, ui::ANIM_SLIDE))
+            .clamp(0.0, (slots.len() - 1) as f32);
+        let (lo, frac) = (slot.floor() as usize, slot.fract());
+        let hi = (lo + 1).min(slots.len() - 1);
+        let rect = slots[lo].lerp_towards(&slots[hi], frac);
+
+        let accent = match self.active_view {
+            ActiveView::Stats => PHOSPHOR_GREEN,
+            _ => SPOTIFY_EMERALD,
+        };
+        // Inside the playlist list, respect its scroll viewport.
+        let clip = if slot >= 2.0 { playlist_viewport } else { ui.clip_rect() };
+        ui.painter()
+            .with_clip_rect(clip)
+            .rect_filled(Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 1, accent);
+    }
+
+    /// Returns each row's rect, for the sliding selection bar.
+    fn render_sidebar_playlists(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, playback_state: PlaybackState) -> Vec<Rect> {
         let row_w = ui.available_width();
         let time = ui.input(|i| i.time);
+        let mut rects = Vec::with_capacity(self.playlists.len());
 
         for p_idx in 0..self.playlists.len() {
             let pl = &self.playlists[p_idx];
@@ -165,14 +202,9 @@ impl RustifyApp {
 
             let (rect, response) = ui.allocate_exact_size(Vec2::new(row_w, THUMB + SP_8), Sense::click());
             response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, &pl.name));
+            ui::paint_row_bg(ui, &response, selected);
+            rects.push(rect);
             let painter = ui.painter();
-
-            if selected {
-                painter.rect_filled(rect, 3, SELECT_BG);
-                painter.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 1, SPOTIFY_EMERALD);
-            } else if response.hovered() {
-                painter.rect_filled(rect, 3, HOVER_BG);
-            }
 
             let img_rect = Rect::from_min_size(egui::pos2(rect.left() + SP_8, rect.center().y - THUMB * 0.5), Vec2::splat(THUMB));
             match thumb {
@@ -221,5 +253,6 @@ impl RustifyApp {
             }
             ui.add_space(2.0);
         }
+        rects
     }
 }

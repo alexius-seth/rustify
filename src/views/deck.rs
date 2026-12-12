@@ -16,29 +16,53 @@ impl RustifyApp {
         let total_secs = playing.map(|t| t.duration_secs).unwrap_or(0);
         let elapsed_secs = elapsed.as_secs();
 
+        // Cover crossfade; the old texture is released as soon as the fade completes.
+        let fade = ui::progress(ctx, self.art_changed_at, 0.3);
+        if fade >= 1.0 {
+            self.prev_art = None;
+        }
+
         let bottom_resp = egui::TopBottomPanel::bottom("now_playing_bar")
             .exact_height(92.0)
             .frame(egui::Frame::new().fill(SLATE_PANEL).inner_margin(SP_12))
             .show(ctx, |ui| {
-                // Ambient accent: the cover's color bleeding in from the left edge.
-                if let Some(art) = &self.playing_art {
+                // Ambient accent: the cover's color bleeding in from the left edge, blended across track changes.
+                let tint_of = |art: &Option<crate::Art>| art.as_ref().map(|a| a.tint.gamma_multiply(0.22)).unwrap_or(Color32::TRANSPARENT);
+                let glow_color = tint_of(&self.prev_art).lerp_to_gamma(tint_of(&self.playing_art), fade);
+                if glow_color != Color32::TRANSPARENT {
                     let full = ui.max_rect().expand(SP_12);
                     let glow = Rect::from_min_max(full.min, egui::pos2(full.left() + full.width() * 0.4, full.bottom()));
-                    ui::paint_gradient(ui.painter(), glow, art.tint.gamma_multiply(0.22), Color32::TRANSPARENT, true);
+                    ui::paint_gradient(ui.painter(), glow, glow_color, Color32::TRANSPARENT, true);
                 }
 
                 ui.columns(3, |cols| {
                     // Left: album art + track metadata
                     cols[0].horizontal(|ui| {
-                        if let Some(art) = &self.playing_art {
-                            let resp = ui.image((art.tex.id(), Vec2::new(64.0, 64.0)));
-                            ui::paint_bevel(ui.painter(), resp.rect, false);
-                        } else {
-                            let (rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 64.0), Sense::hover());
-                            ui.painter().rect_filled(rect, 1.0_f32, Color32::BLACK);
-                            ui::paint_bevel(ui.painter(), rect, true);
-                            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "DISC", egui::FontId::monospace(12.0), PHOSPHOR_GREEN);
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 64.0), Sense::hover());
+                        let painter = ui.painter();
+                        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                        let draw = |art: &crate::Art, alpha: f32| {
+                            painter.image(art.tex.id(), rect, uv, Color32::WHITE.gamma_multiply(alpha));
+                        };
+                        match (&self.prev_art, &self.playing_art) {
+                            (prev, Some(new)) => {
+                                match prev {
+                                    Some(prev) => draw(prev, 1.0),
+                                    None => {
+                                        painter.rect_filled(rect, 1.0_f32, Color32::BLACK);
+                                    }
+                                }
+                                draw(new, fade);
+                            }
+                            (prev, None) => {
+                                painter.rect_filled(rect, 1.0_f32, Color32::BLACK);
+                                painter.text(rect.center(), egui::Align2::CENTER_CENTER, "DISC", egui::FontId::monospace(12.0), PHOSPHOR_GREEN);
+                                if let Some(prev) = prev {
+                                    draw(prev, 1.0 - fade);
+                                }
+                            }
                         }
+                        ui::paint_bevel(painter, rect, self.playing_art.is_none());
 
                         ui.add_space(SP_12);
 
@@ -130,6 +154,15 @@ impl RustifyApp {
                             .clicked()
                         {
                             self.tag_drawer_open = !self.tag_drawer_open;
+                        }
+
+                        let lyr = ui::hardware_button(ui, "LYR", Vec2::new(46.0, 28.0), self.lyrics_open, WINAMP_CYAN)
+                            .on_hover_text(if self.lyrics.is_some() { "Lyrics (available for this track)" } else { "Lyrics" });
+                        if self.lyrics.is_some() {
+                            ui.painter().circle_filled(lyr.rect.right_top() + Vec2::new(-6.0, 6.0), 2.5, SPOTIFY_EMERALD);
+                        }
+                        if lyr.clicked() {
+                            self.lyrics_open = !self.lyrics_open;
                         }
 
                         ui.add_space(SP_12);

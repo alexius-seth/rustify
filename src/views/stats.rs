@@ -6,15 +6,16 @@ use std::collections::HashMap;
 
 /// One ranked row: rank, label, a bar sized against the leader, and a stat readout.
 /// Returns true when a clickable row is clicked.
-fn rank_row(ui: &mut egui::Ui, rank: usize, label: &str, plays: u64, secs: u64, max_plays: u64, accent: Color32, clickable: bool) -> bool {
+/// `fill` is the bar length as a fraction of the row (already scaled by the entry animation).
+fn rank_row(ui: &mut egui::Ui, rank: usize, label: &str, plays: u64, secs: u64, fill: f32, accent: Color32, clickable: bool) -> bool {
     let sense = if clickable { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), sense);
-    let painter = ui.painter();
+    let hover = if clickable { ui::hover_t(ui, &resp) } else { 0.0 };
     let hovered = clickable && resp.hovered();
+    let painter = ui.painter();
 
-    let frac = plays as f32 / max_plays.max(1) as f32;
-    let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width() * frac, rect.height()));
-    painter.rect_filled(bar, 3, accent.gamma_multiply(if hovered { 0.28 } else { 0.14 }));
+    let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width() * fill, rect.height()));
+    painter.rect_filled(bar, 3, accent.gamma_multiply(0.14 + 0.14 * hover));
 
     let rank_x = rect.left() + SP_8;
     if hovered {
@@ -88,14 +89,17 @@ impl RustifyApp {
 
         self.refresh_stats_cache();
         let metrics = &self.listen.metrics;
-        let session = self.listen.session_secs;
+        // Numbers count up and bars grow each time the view is opened.
+        let k = ui::progress(ui.ctx(), self.view_entered_at, 0.6);
+        let up = |v: u64| (v as f32 * k).round() as u64;
+        let session = up(self.listen.session_secs);
 
         ui.columns(4, |cols| {
             let cards = [
-                ("TOTAL PLAYS", format!("{}", metrics.total_plays), SPOTIFY_EMERALD),
-                ("ALL-TIME", format!("{} min", metrics.total_seconds_listened / 60), WINAMP_CYAN),
+                ("TOTAL PLAYS", format!("{}", up(metrics.total_plays)), SPOTIFY_EMERALD),
+                ("ALL-TIME", format!("{} min", up(metrics.total_seconds_listened / 60)), WINAMP_CYAN),
                 ("THIS SESSION", format!("{:02}:{:02}", session / 60, session % 60), PHOSPHOR_GREEN),
-                ("ENGINE RAM", format!("{:.1} MB", self.cached_ram_mb), Color32::WHITE),
+                ("ENGINE RAM", format!("{:.1} MB", self.cached_ram_mb * k), Color32::WHITE),
             ];
             for (col, (label, val, accent)) in cols.iter_mut().zip(cards) {
                 let card = egui::Frame::new().fill(Color32::BLACK).inner_margin(SP_12).show(col, |ui| {
@@ -135,10 +139,10 @@ impl RustifyApp {
                     ui.label(RichText::new("Play a song for 10+ seconds to record plays.").color(Color32::GRAY));
                     return;
                 }
-                let max = cache.tracks[0].1;
+                let max = cache.tracks[0].1.max(1) as f32;
                 for (rank, &(i, plays, secs)) in cache.tracks.iter().take(10).enumerate() {
                     let t = &self.tracks[i];
-                    if rank_row(ui, rank + 1, &t.title, plays, secs, max, SPOTIFY_EMERALD, true) {
+                    if rank_row(ui, rank + 1, &t.title, plays, secs, plays as f32 / max * k, SPOTIFY_EMERALD, true) {
                         play_clicked = Some(t.path.clone());
                     }
                 }
@@ -149,9 +153,9 @@ impl RustifyApp {
                     ui.label(RichText::new("No artist metrics recorded yet.").color(Color32::GRAY));
                     return;
                 }
-                let max = cache.artists[0].1;
+                let max = cache.artists[0].1.max(1) as f32;
                 for (rank, (artist, plays, secs)) in cache.artists.iter().take(10).enumerate() {
-                    rank_row(ui, rank + 1, artist, *plays, *secs, max, WINAMP_CYAN, false);
+                    rank_row(ui, rank + 1, artist, *plays, *secs, *plays as f32 / max * k, WINAMP_CYAN, false);
                 }
             });
         });

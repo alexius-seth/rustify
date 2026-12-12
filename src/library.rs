@@ -3,7 +3,7 @@ use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::{Picture, PictureType};
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, Tag, TagExt};
+use lofty::tag::{Accessor, ItemKey, Tag, TagExt};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
@@ -173,4 +173,39 @@ pub fn save_track_metadata(
         .map_err(|e| format!("Failed to save tags to disk: {e}"))?;
 
     Ok(())
+}
+
+/// Embedded lyrics (ID3 USLT / Vorbis LYRICS / MP4 ©lyr) from the file's tags.
+pub fn read_embedded_lyrics(path: &Path) -> Option<String> {
+    let tagged_file = Probe::open(path).ok()?.read().ok()?;
+    tagged_file
+        .tags()
+        .iter()
+        .find_map(|tag| tag.get_string(&ItemKey::Lyrics))
+        .map(str::to_owned)
+}
+
+/// Writes (or with empty `text`, removes) the embedded lyrics tag.
+pub fn embed_lyrics(path: &Path, text: &str) -> Result<(), String> {
+    let mut tagged_file = Probe::open(path)
+        .map_err(|e| format!("Failed to open file: {e}"))?
+        .read()
+        .map_err(|e| format!("Failed to read audio tags: {e}"))?;
+
+    let tag_type = tagged_file.primary_tag_type();
+    if tagged_file.tag(tag_type).is_none() {
+        tagged_file.insert_tag(Tag::new(tag_type));
+    }
+    let tag = tagged_file
+        .tag_mut(tag_type)
+        .ok_or_else(|| "File format does not support writable tags".to_string())?;
+
+    if text.trim().is_empty() {
+        tag.remove_key(&ItemKey::Lyrics);
+    } else if !tag.insert_text(ItemKey::Lyrics, text.to_owned()) {
+        return Err("This file's tag format cannot store lyrics".to_string());
+    }
+
+    tag.save_to_path(path, WriteOptions::default())
+        .map_err(|e| format!("Failed to save tags to disk: {e}"))
 }

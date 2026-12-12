@@ -164,6 +164,8 @@ impl RustifyApp {
 
     /// Confirmation modal for deleting a playlist (tracks stay in the library).
     pub(crate) fn render_delete_confirm(&mut self, ctx: &egui::Context) {
+        let modal_id = egui::Id::new("confirm_delete_playlist");
+        let fade = ctx.animate_bool_with_time(modal_id.with("fade"), self.confirm_delete.is_some(), ui::anim(ctx, 0.18));
         let Some(p_idx) = self.confirm_delete else {
             return;
         };
@@ -174,7 +176,8 @@ impl RustifyApp {
 
         let mut confirmed = false;
         let mut cancelled = false;
-        let modal = egui::Modal::new(egui::Id::new("confirm_delete_playlist"))
+        let modal = egui::Modal::new(modal_id)
+            .backdrop_color(Color32::from_black_alpha((150.0 * fade) as u8))
             .frame(egui::Frame::window(&ctx.style()).fill(SLATE_PANEL).inner_margin(SP_16))
             .show(ctx, |ui| {
                 ui.set_width(340.0);

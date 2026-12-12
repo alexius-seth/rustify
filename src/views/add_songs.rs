@@ -8,6 +8,9 @@ impl RustifyApp {
     /// Modal picker that toggles library tracks in/out of the active playlist.
     /// Dimmed backdrop; Esc, a backdrop click or DONE closes it.
     pub(crate) fn render_add_songs_modal(&mut self, ctx: &egui::Context) {
+        let modal_id = egui::Id::new("add_songs_modal");
+        // Evaluated every frame (open or not) so opening animates from 0; contents fade in via egui's Area.
+        let fade = ctx.animate_bool_with_time(modal_id.with("fade"), self.add_songs_modal_open, ui::anim(ctx, 0.18));
         if !self.add_songs_modal_open {
             return;
         }
@@ -20,7 +23,8 @@ impl RustifyApp {
         let mut changed = false;
         let mut done = false;
 
-        let modal = egui::Modal::new(egui::Id::new("add_songs_modal"))
+        let modal = egui::Modal::new(modal_id)
+            .backdrop_color(Color32::from_black_alpha((150.0 * fade) as u8))
             .frame(egui::Frame::window(&ctx.style()).fill(SLATE_PANEL).inner_margin(SP_16))
             .show(ctx, |ui| {
                 ui.set_width(480.0);

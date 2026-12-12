@@ -156,13 +156,13 @@ impl RustifyApp {
                         ui.label(RichText::new(track.formatted_duration()).monospace().color(Color32::LIGHT_GRAY));
                     });
 
-                    // Row actions appear only on hover/selection to keep the list calm.
+                    // Row actions appear only on hover/selection to keep the list calm. They are always
+                    // laid out and only hidden: a cell whose size depends on hover changes the row's hit
+                    // area, which flips hover every frame and makes egui repaint forever.
                     let show_actions = is_selected || row.response().hovered();
                     row.col(|ui| {
-                        if !show_actions {
-                            return;
-                        }
-                        match self.active_view {
+                        let builder = if show_actions { egui::UiBuilder::new() } else { egui::UiBuilder::new().invisible() };
+                        ui.scope_builder(builder, |ui| match self.active_view {
                             ActiveView::AllSongs | ActiveView::Stats => {
                                 if !self.playlists.is_empty() {
                                     ui.menu_button(RichText::new("+ PL").monospace().small(), |ui| {
@@ -188,7 +188,7 @@ impl RustifyApp {
                                     self.pending.push(Action::RemoveFromPlaylist(p_idx, track.path.clone()));
                                 }
                             }
-                        }
+                        });
                     });
 
                     let resp = row.response();

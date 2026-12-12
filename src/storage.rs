@@ -7,6 +7,7 @@ const COVERS_DIR: &str = "data/covers";
 const LIBRARY_FILE: &str = "data/library_cache.json";
 const PLAYLISTS_FILE: &str = "data/playlists.json";
 const METRICS_FILE: &str = "data/metrics.json";
+const LYRICS_DIR: &str = "data/lyrics";
 
 fn ensure_dirs() {
     let _ = fs::create_dir_all(DATA_DIR);
@@ -165,3 +166,70 @@ pub fn trim_working_set() {
 }
 
 
+
+/// Windows "Show animations in Windows" (Settings → Accessibility → Visual effects).
+/// Rustify turns its UI motion off when this is disabled.
+pub fn system_animations_enabled() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, pv: *mut std::ffi::c_void, win_ini: u32) -> i32;
+    }
+    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    let mut enabled: i32 = 1;
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut enabled as *mut i32).cast(), 0)
+    };
+    ok == 0 || enabled != 0 // if the query fails, keep animations on
+}
+
+/// data/lyrics/<fnv64 of track path>: FNV-1a is stable across Rust releases
+/// (std's DefaultHasher is not), and tracks with the same file name in different
+/// folders get different entries.
+fn lyrics_base(track: &Path) -> PathBuf {
+    let hash = track
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf29ce484222325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    PathBuf::from(LYRICS_DIR).join(format!("{hash:016x}"))
+}
+
+/// Rustify's saved lyrics for a track (uploaded or edited in the app), if any.
+pub fn read_user_lyrics(track: &Path) -> Option<String> {
+    let base = lyrics_base(track);
+    ["lrc", "txt"]
+        .iter()
+        .find_map(|ext| fs::read(base.with_extension(ext)).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Saves lyrics as data/lyrics/<hash>.<ext> ("lrc" or "txt"), replacing the other kind.
+pub fn save_user_lyrics(track: &Path, text: &str, ext: &str) -> Result<(), String> {
+    fs::create_dir_all(LYRICS_DIR).map_err(|e| format!("Cannot create lyrics folder: {e}"))?;
+    let base = lyrics_base(track);
+    fs::write(base.with_extension(ext), text).map_err(|e| format!("Failed to save lyrics: {e}"))?;
+    let other = if ext == "lrc" { "txt" } else { "lrc" };
+    let _ = fs::remove_file(base.with_extension(other));
+    Ok(())
+}
+
+/// Removes Rustify's saved copy; sidecar files and embedded tags are left untouched.
+pub fn clear_user_lyrics(track: &Path) {
+    let base = lyrics_base(track);
+    for ext in ["lrc", "txt"] {
+        let _ = fs::remove_file(base.with_extension(ext));
+    }
+}
+
+#[cfg(test)]
+mod lyrics_key_tests {
+    use super::*;
+
+    #[test]
+    fn lyrics_key_is_stable_and_folder_specific() {
+        let a = lyrics_base(Path::new("C:/Music/A/song.mp3"));
+        assert_eq!(a, lyrics_base(Path::new("C:/Music/A/song.mp3")));
+        assert_ne!(a, lyrics_base(Path::new("C:/Music/B/song.mp3")));
+        // Pinned so a future refactor can't silently orphan users' saved lyrics.
+        assert_eq!(lyrics_base(Path::new("")), PathBuf::from(LYRICS_DIR).join("cbf29ce484222325"));
+    }
+}
