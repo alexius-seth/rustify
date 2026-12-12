@@ -2,3 +2,6 @@
 /data
 **/*.rs.bk
 *.pdb
+/.agents/
+/.claude/
+/skills-lock.json
