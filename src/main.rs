@@ -43,6 +43,9 @@ enum Action {
     Seek(Duration),
     SeekBy(i64),
     Play(PathBuf),
+    /// Play the first track of the current view's queue.
+    PlayFirst,
+    Select(PathBuf),
     Edit(PathBuf),
     Import { folder: bool, playlist: Option<usize> },
     AddToPlaylist(usize, PathBuf),
@@ -101,17 +104,44 @@ fn apply_hybrid_theme(ctx: &egui::Context) {
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(46, 50, 72);
     visuals.widgets.active.bg_fill = Color32::from_rgb(36, 46, 42);
 
-    visuals.selection.bg_fill = Color32::from_rgb(32, 46, 40);
+    visuals.selection.bg_fill = ui::SELECT_BG;
     visuals.selection.stroke = Stroke::new(1.0_f32, SPOTIFY_EMERALD);
 
-    ctx.set_visuals(visuals);
+    // set_visuals() only styles the currently resolved theme; with the default
+    // "follow system" preference a light Windows theme would swap in egui's light visuals.
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals);
 }
 
 fn format_secs(total_secs: u64) -> String {
     format!("{:02}:{:02}", total_secs / 60, total_secs % 60)
 }
 
-fn load_texture_from_bytes(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
+/// A decoded cover thumbnail plus its ambient accent color.
+#[derive(Clone)]
+struct Art {
+    tex: TextureHandle,
+    tint: Color32,
+}
+
+/// Saturation-weighted mean color, so vivid regions win over gray/black borders.
+fn ambient_tint(rgba: &[u8]) -> Color32 {
+    let (mut r, mut g, mut b, mut w) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    for px in rgba.chunks_exact(4).step_by(3) {
+        let (pr, pg, pb) = (px[0] as f32, px[1] as f32, px[2] as f32);
+        let weight = (pr.max(pg).max(pb) - pr.min(pg).min(pb)) + 8.0;
+        r += pr * weight;
+        g += pg * weight;
+        b += pb * weight;
+        w += weight;
+    }
+    if w == 0.0 {
+        return Color32::from_rgb(40, 40, 48);
+    }
+    Color32::from_rgb((r / w) as u8, (g / w) as u8, (b / w) as u8)
+}
+
+fn load_texture_from_bytes(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<Art> {
     let dyn_img = image::load_from_memory(bytes).ok()?;
     let resized = if dyn_img.width() > 160 || dyn_img.height() > 160 {
         dyn_img.thumbnail(160, 160)
@@ -120,8 +150,12 @@ fn load_texture_from_bytes(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Opt
     };
     let rgba = resized.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
+    let tint = ambient_tint(rgba.as_raw());
     let color_image = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-    Some(ctx.load_texture(name, color_image, TextureOptions::LINEAR))
+    Some(Art {
+        tex: ctx.load_texture(name, color_image, TextureOptions::LINEAR),
+        tint,
+    })
 }
 
 const THUMB_CAP: usize = 24; // 160px RGBA ≈ 100 KB each → ≤ 2.4 MB
@@ -130,7 +164,7 @@ const THUMB_CAP: usize = 24; // 160px RGBA ≈ 100 KB each → ≤ 2.4 MB
 /// art-less tracks are probed on disk once, not every frame.
 #[derive(Default)]
 struct ThumbCache {
-    hits: Vec<(PathBuf, TextureHandle)>, // oldest first
+    hits: Vec<(PathBuf, Art)>, // oldest first
     misses: HashSet<PathBuf>,
 }
 
@@ -139,21 +173,21 @@ impl ThumbCache {
     fn get_or_load(
         &mut self,
         path: &Path,
-        load: impl FnOnce() -> Option<TextureHandle>,
-    ) -> Option<TextureHandle> {
-        if let Some((_, tex)) = self.hits.iter().find(|(p, _)| p == path) {
-            return Some(tex.clone());
+        load: impl FnOnce() -> Option<Art>,
+    ) -> Option<Art> {
+        if let Some((_, art)) = self.hits.iter().find(|(p, _)| p == path) {
+            return Some(art.clone());
         }
         if self.misses.contains(path) {
             return None;
         }
         match load() {
-            Some(tex) => {
+            Some(art) => {
                 if self.hits.len() >= THUMB_CAP {
                     drop(self.hits.remove(0)); // frees the GPU texture
                 }
-                self.hits.push((path.to_path_buf(), tex.clone()));
-                Some(tex)
+                self.hits.push((path.to_path_buf(), art.clone()));
+                Some(art)
             }
             None => {
                 self.misses.insert(path.to_path_buf());
@@ -162,23 +196,23 @@ impl ThumbCache {
         }
     }
 
-    fn image_file(&mut self, ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
+    fn image_file(&mut self, ctx: &egui::Context, path: &Path) -> Option<Art> {
         self.get_or_load(path, || {
             let bytes = std::fs::read(path).ok()?;
             load_texture_from_bytes(ctx, &format!("file:{}", path.display()), &bytes)
         })
     }
 
-    fn track_art(&mut self, ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
+    fn track_art(&mut self, ctx: &egui::Context, path: &Path) -> Option<Art> {
         self.get_or_load(path, || {
             let bytes = library::extract_cover_bytes(path)?;
             load_texture_from_bytes(ctx, &format!("track:{}", path.display()), &bytes)
         })
     }
 
-    fn playlist_thumb(&mut self, ctx: &egui::Context, pl: &Playlist) -> Option<TextureHandle> {
-        if let Some(tex) = pl.cover_path.as_deref().and_then(|p| self.image_file(ctx, p)) {
-            return Some(tex);
+    fn playlist_thumb(&mut self, ctx: &egui::Context, pl: &Playlist) -> Option<Art> {
+        if let Some(art) = pl.cover_path.as_deref().and_then(|p| self.image_file(ctx, p)) {
+            return Some(art);
         }
         pl.track_paths.iter().find_map(|p| self.track_art(ctx, p))
     }
@@ -208,6 +242,13 @@ struct ViewCache {
     filtered: Vec<usize>,
 }
 
+/// Top-tracks/artists rankings: (track index, plays, seconds) and (artist, plays, seconds).
+struct StatsCache {
+    key: (u64, u64, u64),
+    tracks: Vec<(usize, u64, u64)>,
+    artists: Vec<(String, u64, u64)>,
+}
+
 struct RustifyApp {
     audio: Option<AudioEngine>,
     media_bridge: Option<OsMediaBridge>,
@@ -224,8 +265,15 @@ struct RustifyApp {
     new_playlist_name: String,
     renaming_playlist: bool,
     rename_playlist_buf: String,
+    /// Highlighted in the table and loaded in the tag editor.
     selected_track_path: Option<PathBuf>,
-    cover_texture: Option<TextureHandle>,
+    selected_cover: Option<TextureHandle>,
+    /// What the deck, LCD, queue position and listening stats follow.
+    playing_path: Option<PathBuf>,
+    playing_art: Option<Art>,
+    spectrum_peaks: [f32; 16],
+    confirm_delete: Option<usize>,
+    stats_cache: Option<StatsCache>,
     thumbs: ThumbCache,
     search_query: String,
     sort_col: SortColumn,
@@ -272,7 +320,12 @@ impl RustifyApp {
             renaming_playlist: false,
             rename_playlist_buf: String::new(),
             selected_track_path: None,
-            cover_texture: None,
+            selected_cover: None,
+            playing_path: None,
+            playing_art: None,
+            spectrum_peaks: [0.0; 16],
+            confirm_delete: None,
+            stats_cache: None,
             thumbs: ThumbCache::default(),
             search_query: String::new(),
             sort_col: SortColumn::DefaultOrder,
@@ -402,20 +455,27 @@ impl RustifyApp {
 
     // ---- playback -------------------------------------------------------------------
 
-    fn reload_cover_texture(&mut self, ctx: &egui::Context, path: &Path) {
-        self.cover_texture = None;
-        if let Some(bytes) = library::extract_cover_bytes(path) {
-            self.cover_texture = load_texture_from_bytes(ctx, "active_cover", &bytes);
-        }
+    fn load_cover(ctx: &egui::Context, name: &str, path: &Path) -> Option<Art> {
+        let bytes = library::extract_cover_bytes(path)?;
+        load_texture_from_bytes(ctx, name, &bytes)
     }
 
     fn select_track_only(&mut self, ctx: &egui::Context, path: &Path) {
-        if let Some(track) = self.track(path).cloned() {
-            self.selected_track_path = Some(track.path.clone());
-            self.tag_editor.load_from_track(&track);
-            self.reload_cover_texture(ctx, &track.path);
-            storage::trim_working_set();
+        if self.selected_track_path.as_deref() == Some(path) {
+            return;
         }
+        let Some(track) = self.track(path).cloned() else {
+            return;
+        };
+        self.selected_track_path = Some(track.path.clone());
+        self.tag_editor.load_from_track(&track);
+        // Reuse the playing cover instead of decoding the same art twice.
+        self.selected_cover = if self.playing_path.as_deref() == Some(path) {
+            self.playing_art.as_ref().map(|a| a.tex.clone())
+        } else {
+            Self::load_cover(ctx, "selected_cover", path).map(|a| a.tex)
+        };
+        storage::trim_working_set();
     }
 
     fn play_track_by_path(&mut self, ctx: &egui::Context, path: &Path) {
@@ -423,10 +483,12 @@ impl RustifyApp {
             return;
         };
 
+        self.playing_path = Some(track.path.clone());
+        self.playing_art = Self::load_cover(ctx, "playing_cover", &track.path);
         self.selected_track_path = Some(track.path.clone());
+        self.selected_cover = self.playing_art.as_ref().map(|a| a.tex.clone());
         self.listen.last_counted = None;
         self.tag_editor.load_from_track(&track);
-        self.reload_cover_texture(ctx, &track.path);
         storage::trim_working_set();
 
         if let Some(bridge) = &mut self.media_bridge {
@@ -463,14 +525,14 @@ impl RustifyApp {
         }
 
         if auto_advance && self.repeat_mode == RepeatMode::One {
-            if let Some(current) = self.selected_track_path.clone() {
+            if let Some(current) = self.playing_path.clone() {
                 self.play_track_by_path(ctx, &current);
                 return;
             }
         }
 
         let current_pos = self
-            .selected_track_path
+            .playing_path
             .as_ref()
             .and_then(|p| queue.iter().position(|q| q == p));
 
@@ -509,7 +571,7 @@ impl RustifyApp {
         }
 
         let current_pos = self
-            .selected_track_path
+            .playing_path
             .as_ref()
             .and_then(|p| queue.iter().position(|q| q == p));
 
@@ -577,12 +639,16 @@ impl RustifyApp {
     }
 
     fn remove_track_from_library(&mut self, path: &Path) {
-        if self.selected_track_path.as_deref() == Some(path) {
+        if self.playing_path.as_deref() == Some(path) {
             if let Some(audio) = &mut self.audio {
                 audio.stop();
             }
+            self.playing_path = None;
+            self.playing_art = None;
+        }
+        if self.selected_track_path.as_deref() == Some(path) {
             self.selected_track_path = None;
-            self.cover_texture = None;
+            self.selected_cover = None;
         }
 
         self.tracks.retain(|t| t.path != path);
@@ -614,10 +680,15 @@ impl RustifyApp {
 
         let parsed_year = self.tag_editor.year.trim().parse::<u32>().ok();
 
-        let was_playing = self.playback_state() == PlaybackState::Playing;
-        if let Some(audio) = &mut self.audio {
-            audio.stop();
+        // The decoder holds the file open, so only the playing track must stop to be written.
+        let is_playing_file = self.playing_path.as_ref() == Some(&target_path);
+        let was_playing = is_playing_file && self.playback_state() == PlaybackState::Playing;
+        if is_playing_file {
+            if let Some(audio) = &mut self.audio {
+                audio.stop();
+            }
         }
+        let now = ctx.input(|i| i.time);
 
         match library::save_track_metadata(
             &target_path,
@@ -634,13 +705,16 @@ impl RustifyApp {
                 self.thumbs.forget(&target_path);
 
                 self.tag_editor.load_from_track(&updated);
-                self.tag_editor.feedback_msg = "Tags & cover saved to file!".to_string();
-                self.reload_cover_texture(ctx, &updated.path);
-                storage::trim_working_set();
-
-                if let Some(bridge) = &mut self.media_bridge {
-                    bridge.set_metadata(&updated);
+                self.tag_editor.set_feedback("Tags & cover saved to file!".to_string(), now);
+                let art = Self::load_cover(ctx, "selected_cover", &updated.path);
+                self.selected_cover = art.as_ref().map(|a| a.tex.clone());
+                if is_playing_file {
+                    self.playing_art = art;
+                    if let Some(bridge) = &mut self.media_bridge {
+                        bridge.set_metadata(&updated);
+                    }
                 }
+                storage::trim_working_set();
 
                 if was_playing {
                     if let Some(audio) = &mut self.audio {
@@ -649,7 +723,7 @@ impl RustifyApp {
                 }
             }
             Err(err) => {
-                self.tag_editor.feedback_msg = format!("Error: {err}");
+                self.tag_editor.set_feedback(format!("Error: {err}"), now);
             }
         }
     }
@@ -691,6 +765,12 @@ impl RustifyApp {
                 }
             }
             Action::Play(path) => self.play_track_by_path(ctx, &path),
+            Action::PlayFirst => {
+                if let Some(first) = self.queue_paths().into_iter().next() {
+                    self.play_track_by_path(ctx, &first);
+                }
+            }
+            Action::Select(path) => self.select_track_only(ctx, &path),
             Action::Edit(path) => {
                 self.select_track_only(ctx, &path);
                 self.tag_drawer_open = true;
@@ -751,6 +831,17 @@ impl RustifyApp {
         }
 
         let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+        let modal_open = self.add_songs_modal_open || self.confirm_delete.is_some();
+        let nothing_focused = ctx.memory(|m| m.focused().is_none());
+        // Enter belongs to a focused button / modal when there is one.
+        if !modal_open && nothing_focused && pressed(Key::Enter) {
+            if let Some(path) = self.selected_track_path.clone() {
+                self.pending.push(Action::Play(path));
+            }
+        }
+        if self.tag_drawer_open && !modal_open && pressed(Key::Escape) {
+            self.tag_drawer_open = false;
+        }
         if pressed(Key::Space) {
             self.pending.push(Action::TogglePlay);
         }
@@ -797,7 +888,7 @@ impl eframe::App for RustifyApp {
         }
 
         if playback_state == PlaybackState::Playing {
-            if let Some(save) = self.listen.tick(self.selected_track_path.as_deref(), elapsed_secs) {
+            if let Some(save) = self.listen.tick(self.playing_path.as_deref(), elapsed_secs) {
                 self.cached_ram_mb = storage::current_process_ram_mb();
                 if save {
                     storage::save_metrics(&self.listen.metrics);
@@ -805,27 +896,24 @@ impl eframe::App for RustifyApp {
             }
         }
 
-        let active_track = self
-            .selected_track_path
-            .as_deref()
-            .and_then(|p| self.track(p))
-            .cloned();
+        let playing_track = self.playing_path.as_deref().and_then(|p| self.track(p)).cloned();
+        let selected_track = self.selected_track_path.as_deref().and_then(|p| self.track(p)).cloned();
 
-        self.render_deck(ctx, active_track.as_ref(), playback_state, elapsed_secs);
-        self.render_sidebar(ctx, active_track.as_ref(), playback_state, elapsed);
+        self.render_deck(ctx, playing_track.as_ref(), playback_state, elapsed);
+        self.render_sidebar(ctx, playing_track.as_ref(), playback_state, elapsed);
 
         if self.tag_drawer_open {
             egui::TopBottomPanel::bottom("tag_editor_drawer")
                 .resizable(true)
-                .default_height(165.0)
-                .height_range(145.0..=340.0)
+                .default_height(185.0)
+                .height_range(160.0..=360.0)
                 .frame(egui::Frame::new().fill(ui::SLATE_DARK).inner_margin(12.0))
                 .show(ctx, |ui| {
                     let save_clicked = ui::render_tag_editor_drawer(
                         ui,
                         &mut self.tag_editor,
-                        active_track.as_ref(),
-                        self.cover_texture.as_ref(),
+                        selected_track.as_ref(),
+                        self.selected_cover.as_ref(),
                     );
                     if save_clicked {
                         self.save_edited_tags(ctx);
@@ -845,6 +933,7 @@ impl eframe::App for RustifyApp {
             });
 
         self.render_add_songs_modal(ctx);
+        self.render_delete_confirm(ctx);
         self.apply_actions(ctx);
 
         // Repaint only while audio is moving; media keys wake us via the bridge,
@@ -891,7 +980,12 @@ mod tests {
             renaming_playlist: false,
             rename_playlist_buf: String::new(),
             selected_track_path: None,
-            cover_texture: None,
+            selected_cover: None,
+            playing_path: None,
+            playing_art: None,
+            spectrum_peaks: [0.0; 16],
+            confirm_delete: None,
+            stats_cache: None,
             thumbs: ThumbCache::default(),
             search_query: String::new(),
             sort_col: SortColumn::DefaultOrder,
@@ -952,7 +1046,12 @@ mod tests {
     #[test]
     fn thumb_cache_remembers_misses_and_evicts_oldest() {
         let ctx = egui::Context::default();
-        let tex = |name: &str| ctx.load_texture(name, ColorImage::example(), TextureOptions::LINEAR);
+        let tex = |name: &str| {
+            Some(Art {
+                tex: ctx.load_texture(name, ColorImage::example(), TextureOptions::LINEAR),
+                tint: Color32::BLACK,
+            })
+        };
         let mut cache = ThumbCache::default();
 
         let mut probes = 0;
@@ -966,12 +1065,24 @@ mod tests {
 
         for i in 0..=THUMB_CAP {
             let name = format!("{i}.mp3");
-            cache.get_or_load(Path::new(&name), || Some(tex(&name)));
+            cache.get_or_load(Path::new(&name), || tex(&name));
         }
         assert_eq!(cache.hits.len(), THUMB_CAP);
         assert!(cache.hits.iter().all(|(p, _)| p != Path::new("0.mp3")), "oldest evicted");
 
         cache.forget(Path::new("no_art.mp3"));
-        assert!(cache.get_or_load(Path::new("no_art.mp3"), || Some(tex("x"))).is_some());
+        assert!(cache.get_or_load(Path::new("no_art.mp3"), || tex("x")).is_some());
+    }
+
+    #[test]
+    fn ambient_tint_prefers_saturated_pixels() {
+        // 3/4 near-black border, 1/4 vivid red: the tint should lean clearly red.
+        let mut px = Vec::new();
+        for i in 0..400 {
+            px.extend_from_slice(if i % 4 == 0 { &[220, 30, 30, 255] } else { &[12, 12, 12, 255] });
+        }
+        let tint = ambient_tint(&px);
+        assert!(tint.r() > 120 && tint.r() > tint.g() * 3, "got {tint:?}");
+        assert_eq!(ambient_tint(&[]), Color32::from_rgb(40, 40, 48));
     }
 }

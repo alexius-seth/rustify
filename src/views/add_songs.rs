@@ -1,9 +1,12 @@
-use crate::ui::{self, BEVEL_LIGHT, SLATE_PANEL, SPOTIFY_EMERALD};
+use crate::ui::{self, SLATE_PANEL, SP_8, SP_12, SP_16, SPOTIFY_EMERALD};
 use crate::{ActiveView, RustifyApp};
-use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, RichText, Vec2};
+
+const LIST_H: f32 = 360.0;
 
 impl RustifyApp {
     /// Modal picker that toggles library tracks in/out of the active playlist.
+    /// Dimmed backdrop; Esc, a backdrop click or DONE closes it.
     pub(crate) fn render_add_songs_modal(&mut self, ctx: &egui::Context) {
         if !self.add_songs_modal_open {
             return;
@@ -13,43 +16,56 @@ impl RustifyApp {
             return;
         };
 
-        let mut open = true;
-        let pl_name = self.playlists.get(p_idx).map(|p| p.name.to_uppercase()).unwrap_or_default();
+        let pl_name = self.playlists.get(p_idx).map(|p| p.name.clone()).unwrap_or_default();
         let mut changed = false;
+        let mut done = false;
 
-        egui::Window::new(format!("ADD SONGS // {pl_name}"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size([460.0, 380.0])
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(SLATE_PANEL)
-                    .stroke(Stroke::new(1.5_f32, BEVEL_LIGHT))
-                    .inner_margin(12.0),
-            )
+        let modal = egui::Modal::new(egui::Id::new("add_songs_modal"))
+            .frame(egui::Frame::window(&ctx.style()).fill(SLATE_PANEL).inner_margin(SP_16))
             .show(ctx, |ui| {
+                ui.set_width(480.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Filter:").color(Color32::LIGHT_GRAY));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.add_songs_filter)
-                            .hint_text("Search library tracks...")
-                            .desired_width(280.0),
-                    );
+                    ui.vertical(|ui| {
+                        ui::section_label(ui, "ADD SONGS TO");
+                        ui.label(RichText::new(&pl_name).size(18.0).strong().color(Color32::WHITE));
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui::hardware_button(ui, "DONE", Vec2::new(64.0, 26.0), true, SPOTIFY_EMERALD).clicked() {
+                            done = true;
+                        }
+                    });
                 });
-                ui.separator();
+                ui.add_space(SP_8);
+                let filter_resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.add_songs_filter)
+                        .hint_text("Search library tracks...")
+                        .desired_width(f32::INFINITY)
+                        .margin(Vec2::new(SP_8, 5.0)),
+                );
+                if ui.memory(|m| m.focused().is_none()) {
+                    filter_resp.request_focus();
+                }
+                ui.add_space(SP_8);
 
                 if self.tracks.is_empty() {
-                    ui.label(
-                        RichText::new("No songs in library. Click '+ FOLDER' or '+ FILES' first.")
-                            .color(Color32::GRAY),
-                    );
+                    ui.allocate_ui(Vec2::new(ui.available_width(), LIST_H), |ui| {
+                        ui.set_min_height(LIST_H);
+                        ui.label(
+                            RichText::new("No songs in library. Click '+ FOLDER' or '+ FILES' first.")
+                                .color(Color32::GRAY),
+                        );
+                    });
                     return;
                 }
 
                 let filter = self.add_songs_filter.to_lowercase();
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                // Constant height: never shrink to the filtered rows.
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .min_scrolled_height(LIST_H)
+                    .max_height(LIST_H)
+                    .show(ui, |ui| {
+                    let mut shown = 0;
                     for track in &self.tracks {
                         if !filter.is_empty()
                             && !track.title.to_lowercase().contains(&filter)
@@ -57,6 +73,7 @@ impl RustifyApp {
                         {
                             continue;
                         }
+                        shown += 1;
                         let Some(pl) = self.playlists.get_mut(p_idx) else {
                             break;
                         };
@@ -66,7 +83,10 @@ impl RustifyApp {
                             let btn_label = if already_added { "ADDED" } else { "+ ADD" };
                             let btn_color = if already_added { Color32::GRAY } else { SPOTIFY_EMERALD };
 
-                            if ui::hardware_button(ui, btn_label, Vec2::new(62.0, 22.0), already_added, btn_color).clicked() {
+                            if ui::hardware_button(ui, btn_label, Vec2::new(62.0, 22.0), already_added, btn_color)
+                                .on_hover_text(if already_added { "Click to remove" } else { "Add to playlist" })
+                                .clicked()
+                            {
                                 if already_added {
                                     pl.track_paths.retain(|p| p != &track.path);
                                 } else {
@@ -75,7 +95,7 @@ impl RustifyApp {
                                 changed = true;
                             }
 
-                            ui.add_space(6.0);
+                            ui.add_space(SP_12 * 0.5);
                             ui.vertical(|ui| {
                                 ui.label(
                                     RichText::new(&track.title)
@@ -88,7 +108,10 @@ impl RustifyApp {
                                 );
                             });
                         });
-                        ui.separator();
+                        ui.add_space(SP_8 * 0.5);
+                    }
+                    if shown == 0 {
+                        ui.label(RichText::new(format!("No tracks match \"{}\".", self.add_songs_filter)).color(Color32::GRAY));
                     }
                 });
             });
@@ -96,6 +119,8 @@ impl RustifyApp {
         if changed {
             self.persist_playlists();
         }
-        self.add_songs_modal_open = open;
+        if done || modal.should_close() {
+            self.add_songs_modal_open = false;
+        }
     }
 }
