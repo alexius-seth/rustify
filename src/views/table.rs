@@ -1,12 +1,12 @@
 use crate::models::PlaybackState;
-use crate::ui::{self, DANGER, ROW_HOVER_BG, SELECT_BG, SP_8, SP_12, SPOTIFY_EMERALD, WINAMP_CYAN};
+use crate::ui::{self, DANGER, ROW_HOVER_BG, SELECT_BG, SP_8, SP_12, ORANGE};
 use crate::{Action, ActiveView, RustifyApp, SortColumn};
-use eframe::egui::{self, Color32, RichText, Sense, Shape, Stroke, Vec2};
+use eframe::egui::{self, RichText, Sense, Shape, Stroke, Vec2};
 use egui_extras::{Column, TableBuilder};
 
 /// Header label with a painted ▲/▼ when it is the active sort column.
 fn sort_header(ui: &mut egui::Ui, label: &str, sort: Option<bool>) -> egui::Response {
-    let color = if sort.is_some() { SPOTIFY_EMERALD } else { Color32::GRAY };
+    let color = if sort.is_some() { ORANGE } else { ui::TEXT_MUTED };
     let resp = ui.add(
         egui::Label::new(RichText::new(label).monospace().size(10.5).extra_letter_spacing(1.0).color(color))
             .sense(Sense::click()),
@@ -55,7 +55,7 @@ impl RustifyApp {
 
             if self.sort_col != SortColumn::DefaultOrder {
                 ui.add_space(SP_12);
-                if ui::hardware_button(ui, "RESET SORT", Vec2::new(86.0, 22.0), false, WINAMP_CYAN).clicked() {
+                if ui::hardware_button(ui, "RESET SORT", Vec2::new(86.0, 22.0), false, ORANGE).clicked() {
                     self.sort_col = SortColumn::DefaultOrder;
                     self.sort_asc = true;
                 }
@@ -75,13 +75,13 @@ impl RustifyApp {
                         "This playlist has no songs yet.\nClick '+ ADD SONGS', '+ FOLDER', or '+ FILES' above."
                     }
                 };
-                ui.label(RichText::new(msg).color(Color32::GRAY));
+                ui.label(RichText::new(msg).color(ui::TEXT_MUTED));
             });
             return;
         }
         if self.view_cache.filtered.is_empty() {
             ui.add_space(SP_12);
-            ui.label(RichText::new(format!("No tracks match \"{}\".", self.search_query)).color(Color32::GRAY));
+            ui.label(RichText::new(format!("No tracks match \"{}\".", self.search_query)).color(ui::TEXT_MUTED));
             return;
         }
 
@@ -96,7 +96,7 @@ impl RustifyApp {
         let time = ui.input(|i| i.time);
         let is_playing = self.playback_state() == PlaybackState::Playing;
 
-        // Row highlight colors come from these visuals; keep them dark so white/emerald text stays readable.
+        // Row highlight colors come from these visuals; keep them light so dark/orange text stays readable.
         ui.visuals_mut().selection.bg_fill = SELECT_BG;
         ui.visuals_mut().widgets.hovered.bg_fill = ROW_HOVER_BG;
 
@@ -113,7 +113,7 @@ impl RustifyApp {
             .column(Column::exact(104.0))
             .header(28.0, |mut header| {
                 header.col(|ui| {
-                    ui.label(RichText::new("#").monospace().size(10.5).color(Color32::GRAY));
+                    ui.label(RichText::new("#").monospace().size(10.5).color(ui::TEXT_MUTED));
                 });
                 for (label, col) in headers {
                     header.col(|ui| {
@@ -136,24 +136,24 @@ impl RustifyApp {
                     row.col(|ui| {
                         if is_current {
                             let (rect, _) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::hover());
-                            ui::paint_eq_glyph(ui.painter(), rect, time, is_playing, SPOTIFY_EMERALD);
+                            ui::paint_eq_glyph(ui.painter(), rect, time, is_playing, ORANGE);
                         } else {
-                            ui.label(RichText::new(format!("{}", row_idx + 1)).monospace().color(Color32::GRAY));
+                            ui.label(RichText::new(format!("{}", row_idx + 1)).monospace().color(ui::TEXT_MUTED));
                         }
                     });
 
                     row.col(|ui| {
-                        let color = if is_current { SPOTIFY_EMERALD } else { Color32::WHITE };
+                        let color = if is_current { ORANGE } else { ui::TEXT };
                         ui.add(egui::Label::new(RichText::new(&track.title).size(14.0).color(color)).truncate().selectable(false));
                     });
                     row.col(|ui| {
-                        ui.add(egui::Label::new(RichText::new(&track.artist).color(Color32::LIGHT_GRAY)).truncate().selectable(false));
+                        ui.add(egui::Label::new(RichText::new(&track.artist).color(ui::TEXT_MUTED)).truncate().selectable(false));
                     });
                     row.col(|ui| {
-                        ui.add(egui::Label::new(RichText::new(&track.album).color(Color32::GRAY)).truncate().selectable(false));
+                        ui.add(egui::Label::new(RichText::new(&track.album).color(ui::TEXT_MUTED)).truncate().selectable(false));
                     });
                     row.col(|ui| {
-                        ui.label(RichText::new(track.formatted_duration()).monospace().color(Color32::LIGHT_GRAY));
+                        ui.label(RichText::new(track.formatted_duration()).monospace().color(ui::TEXT_MUTED));
                     });
 
                     // Row actions appear only on hover/selection to keep the list calm. They are always

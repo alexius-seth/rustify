@@ -1,4 +1,4 @@
-use crate::ui::{self, SLATE_PANEL, SP_8, SP_12, SP_16, SPOTIFY_EMERALD};
+use crate::ui::{self, SP_8, SP_12, SP_16, ORANGE};
 use crate::{ActiveView, RustifyApp};
 use eframe::egui::{self, Color32, RichText, Vec2};
 
@@ -24,17 +24,17 @@ impl RustifyApp {
         let mut done = false;
 
         let modal = egui::Modal::new(modal_id)
-            .backdrop_color(Color32::from_black_alpha((150.0 * fade) as u8))
-            .frame(egui::Frame::window(&ctx.style()).fill(SLATE_PANEL).inner_margin(SP_16))
+            .backdrop_color(Color32::from_black_alpha((90.0 * fade) as u8))
+            .frame(egui::Frame::window(&ctx.style()).fill(ui::CARD).inner_margin(SP_16))
             .show(ctx, |ui| {
                 ui.set_width(480.0);
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui::section_label(ui, "ADD SONGS TO");
-                        ui.label(RichText::new(&pl_name).size(18.0).strong().color(Color32::WHITE));
+                        ui.label(RichText::new(&pl_name).size(18.0).strong().color(ui::TEXT));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui::hardware_button(ui, "DONE", Vec2::new(64.0, 26.0), true, SPOTIFY_EMERALD).clicked() {
+                        if ui::hardware_button(ui, "DONE", Vec2::new(64.0, 26.0), true, ORANGE).clicked() {
                             done = true;
                         }
                     });
@@ -56,7 +56,7 @@ impl RustifyApp {
                         ui.set_min_height(LIST_H);
                         ui.label(
                             RichText::new("No songs in library. Click '+ FOLDER' or '+ FILES' first.")
-                                .color(Color32::GRAY),
+                                .color(ui::TEXT_MUTED),
                         );
                     });
                     return;
@@ -85,7 +85,7 @@ impl RustifyApp {
 
                         ui.horizontal(|ui| {
                             let btn_label = if already_added { "ADDED" } else { "+ ADD" };
-                            let btn_color = if already_added { Color32::GRAY } else { SPOTIFY_EMERALD };
+                            let btn_color = if already_added { ui::TEXT_MUTED } else { ORANGE };
 
                             if ui::hardware_button(ui, btn_label, Vec2::new(62.0, 22.0), already_added, btn_color)
                                 .on_hover_text(if already_added { "Click to remove" } else { "Add to playlist" })
@@ -103,19 +103,19 @@ impl RustifyApp {
                             ui.vertical(|ui| {
                                 ui.label(
                                     RichText::new(&track.title)
-                                        .color(if already_added { SPOTIFY_EMERALD } else { Color32::WHITE }),
+                                        .color(if already_added { ORANGE } else { ui::TEXT }),
                                 );
                                 ui.label(
                                     RichText::new(format!("{} · {}", track.artist, track.formatted_duration()))
                                         .small()
-                                        .color(Color32::GRAY),
+                                        .color(ui::TEXT_MUTED),
                                 );
                             });
                         });
                         ui.add_space(SP_8 * 0.5);
                     }
                     if shown == 0 {
-                        ui.label(RichText::new(format!("No tracks match \"{}\".", self.add_songs_filter)).color(Color32::GRAY));
+                        ui.label(RichText::new(format!("No tracks match \"{}\".", self.add_songs_filter)).color(ui::TEXT_MUTED));
                     }
                 });
             });

@@ -1,5 +1,5 @@
 use crate::models::ListenTracker;
-use crate::ui::{self, DANGER, PHOSPHOR_GREEN, RADIUS_SOFT, SLATE_PANEL, SP_4, SP_8, SP_12, SP_16, SPOTIFY_EMERALD, WINAMP_CYAN};
+use crate::ui::{self, DANGER, ORANGE, RADIUS_SOFT, SP_4, SP_8, SP_12, SP_16};
 use crate::{Action, RustifyApp, StatsCache, storage};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Vec2};
 use std::collections::HashMap;
@@ -15,26 +15,26 @@ fn rank_row(ui: &mut egui::Ui, rank: usize, label: &str, plays: u64, secs: u64, 
     let painter = ui.painter();
 
     let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width() * fill, rect.height()));
-    painter.rect_filled(bar, 3, accent.gamma_multiply(0.14 + 0.14 * hover));
+    painter.rect_filled(bar, 2, accent.gamma_multiply(0.22 + 0.14 * hover));
 
     let rank_x = rect.left() + SP_8;
     if hovered {
         let c = egui::pos2(rank_x + 6.0, rect.center().y);
-        ui::paint_icon(painter, Rect::from_center_size(c, Vec2::splat(18.0)), ui::Icon::Play, Color32::WHITE);
+        ui::paint_icon(painter, Rect::from_center_size(c, Vec2::splat(18.0)), ui::Icon::Play, ui::TEXT);
     } else {
         painter.text(egui::pos2(rank_x, rect.center().y), egui::Align2::LEFT_CENTER, format!("{rank:>2}"), egui::FontId::monospace(12.0), accent);
     }
 
     let stat = format!("{plays} plays · {}m", secs / 60);
-    let stat_galley = painter.layout_no_wrap(stat, egui::FontId::monospace(11.0), Color32::LIGHT_GRAY);
+    let stat_galley = painter.layout_no_wrap(stat, egui::FontId::monospace(11.0), ui::TEXT_MUTED);
     let stat_w = stat_galley.size().x;
-    painter.galley(egui::pos2(rect.right() - SP_8 - stat_w, rect.center().y - stat_galley.size().y * 0.5), stat_galley, Color32::LIGHT_GRAY);
+    painter.galley(egui::pos2(rect.right() - SP_8 - stat_w, rect.center().y - stat_galley.size().y * 0.5), stat_galley, ui::TEXT_MUTED);
 
     let text_left = rank_x + 28.0;
-    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), egui::FontId::proportional(14.0), Color32::WHITE);
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), egui::FontId::proportional(14.0), ui::TEXT);
     job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - text_left - stat_w - SP_16).max(20.0));
     let galley = painter.layout_job(job);
-    painter.galley(egui::pos2(text_left, rect.center().y - galley.size().y * 0.5), galley, Color32::WHITE);
+    painter.galley(egui::pos2(text_left, rect.center().y - galley.size().y * 0.5), galley, ui::TEXT);
 
     ui.add_space(2.0);
     resp.clicked()
@@ -76,7 +76,7 @@ impl RustifyApp {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui::section_label(ui, "OFFLINE LISTENING METRICS");
-                ui.label(RichText::new("Your stats").size(26.0).strong().color(Color32::WHITE));
+                ui.label(RichText::new("Your stats").size(26.0).strong().color(ui::TEXT));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui::hardware_button(ui, "RESET STATS", Vec2::new(96.0, 24.0), false, DANGER).clicked() {
@@ -90,26 +90,27 @@ impl RustifyApp {
         self.refresh_stats_cache();
         let metrics = &self.listen.metrics;
         // Numbers count up and bars grow each time the view is opened.
-        let k = ui::progress(ui.ctx(), self.view_entered_at, 0.6);
+        let k = ui::progress(ui.ctx(), self.view_entered_at, 0.35);
         let up = |v: u64| (v as f32 * k).round() as u64;
         let session = up(self.listen.session_secs);
 
         ui.columns(4, |cols| {
             let cards = [
-                ("TOTAL PLAYS", format!("{}", up(metrics.total_plays)), SPOTIFY_EMERALD),
-                ("ALL-TIME", format!("{} min", up(metrics.total_seconds_listened / 60)), WINAMP_CYAN),
-                ("THIS SESSION", format!("{:02}:{:02}", session / 60, session % 60), PHOSPHOR_GREEN),
-                ("ENGINE RAM", format!("{:.1} MB", self.cached_ram_mb * k), Color32::WHITE),
+                ("TOTAL PLAYS", format!("{}", up(metrics.total_plays)), ORANGE),
+                ("ALL-TIME", format!("{} min", up(metrics.total_seconds_listened / 60)), ORANGE),
+                ("THIS SESSION", format!("{:02}:{:02}", session / 60, session % 60), ORANGE),
+                ("ENGINE RAM", format!("{:.1} MB", self.cached_ram_mb * k), ui::OLED_TEXT),
             ];
             for (col, (label, val, accent)) in cols.iter_mut().zip(cards) {
-                let card = egui::Frame::new().fill(Color32::BLACK).inner_margin(SP_12).show(col, |ui| {
+                let card = egui::Frame::new().fill(ui::OLED_BG).corner_radius(RADIUS_SOFT).inner_margin(SP_12).show(col, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new(label).monospace().size(10.0).extra_letter_spacing(1.0).color(Color32::GRAY));
+                    ui.label(RichText::new(label).monospace().size(10.0).extra_letter_spacing(1.0).color(ui::OLED_TEXT.gamma_multiply(0.7)));
                     ui.add_space(SP_4);
                     ui::lcd_readout(ui, &val, 22.0, accent);
                 });
-                ui::paint_scanlines(col.painter(), card.response.rect.shrink(1.0));
-                ui::paint_bevel(col.painter(), card.response.rect, true);
+                // 2 px orange top accent.
+                let r = card.response.rect;
+                col.painter().rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(r.width(), 2.0)), 0, ORANGE);
             }
         });
 
@@ -123,7 +124,7 @@ impl RustifyApp {
         ui.columns(2, |cols| {
             let panel = |ui: &mut egui::Ui, title: &str, accent: Color32, body: &mut dyn FnMut(&mut egui::Ui)| {
                 egui::Frame::new()
-                    .fill(SLATE_PANEL)
+                    .fill(ui::CARD).stroke(egui::Stroke::new(1.0_f32, ui::HAIRLINE))
                     .corner_radius(RADIUS_SOFT)
                     .inner_margin(SP_12)
                     .show(ui, |ui| {
@@ -134,28 +135,28 @@ impl RustifyApp {
                     });
             };
 
-            panel(&mut cols[0], "TOP TRACKS", SPOTIFY_EMERALD, &mut |ui| {
+            panel(&mut cols[0], "TOP TRACKS", ORANGE, &mut |ui| {
                 if cache.tracks.is_empty() {
-                    ui.label(RichText::new("Play a song for 10+ seconds to record plays.").color(Color32::GRAY));
+                    ui.label(RichText::new("Play a song for 10+ seconds to record plays.").color(ui::TEXT_MUTED));
                     return;
                 }
                 let max = cache.tracks[0].1.max(1) as f32;
                 for (rank, &(i, plays, secs)) in cache.tracks.iter().take(10).enumerate() {
                     let t = &self.tracks[i];
-                    if rank_row(ui, rank + 1, &t.title, plays, secs, plays as f32 / max * k, SPOTIFY_EMERALD, true) {
+                    if rank_row(ui, rank + 1, &t.title, plays, secs, plays as f32 / max * k, ORANGE, true) {
                         play_clicked = Some(t.path.clone());
                     }
                 }
             });
 
-            panel(&mut cols[1], "TOP ARTISTS", WINAMP_CYAN, &mut |ui| {
+            panel(&mut cols[1], "TOP ARTISTS", ORANGE, &mut |ui| {
                 if cache.artists.is_empty() {
-                    ui.label(RichText::new("No artist metrics recorded yet.").color(Color32::GRAY));
+                    ui.label(RichText::new("No artist metrics recorded yet.").color(ui::TEXT_MUTED));
                     return;
                 }
                 let max = cache.artists[0].1.max(1) as f32;
                 for (rank, (artist, plays, secs)) in cache.artists.iter().take(10).enumerate() {
-                    rank_row(ui, rank + 1, artist, *plays, *secs, *plays as f32 / max * k, WINAMP_CYAN, false);
+                    rank_row(ui, rank + 1, artist, *plays, *secs, *plays as f32 / max * k, ORANGE, false);
                 }
             });
         });

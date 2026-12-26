@@ -17,7 +17,7 @@ use models::{ListenTracker, PlaybackState, Playlist, RepeatMode, Track};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use ui::{BEVEL_LIGHT, CHARCOAL_BG, SLATE_PANEL, SPOTIFY_EMERALD, TagEditorState};
+use ui::{CANVAS, HAIRLINE, ORANGE, TEXT, TagEditorState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveView {
@@ -91,7 +91,7 @@ fn main() -> eframe::Result<()> {
         "Rustify",
         options,
         Box::new(|cc| {
-            apply_hybrid_theme(&cc.egui_ctx);
+            apply_dorfic_theme(&cc.egui_ctx);
             let mut app = RustifyApp::new();
             app.media_bridge = OsMediaBridge::new(cc);
             Ok(Box::new(app))
@@ -99,27 +99,43 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-fn apply_hybrid_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = CHARCOAL_BG;
-    visuals.window_fill = SLATE_PANEL;
-    visuals.extreme_bg_color = Color32::from_rgb(10, 10, 14);
+fn apply_dorfic_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::light();
+    visuals.panel_fill = CANVAS;
+    visuals.window_fill = ui::CARD;
+    visuals.window_stroke = Stroke::new(1.0_f32, HAIRLINE);
+    visuals.window_corner_radius = ui::RADIUS_SOFT.into();
+    visuals.menu_corner_radius = ui::RADIUS_SOFT.into();
+    visuals.extreme_bg_color = ui::CARD; // text inputs
+    visuals.faint_bg_color = ui::PANEL;
 
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(30, 32, 46);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BEVEL_LIGHT);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(46, 50, 72);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(36, 46, 42);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, HAIRLINE);
+    visuals.widgets.inactive.bg_fill = ui::PANEL;
+    visuals.widgets.inactive.weak_bg_fill = ui::PANEL;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, HAIRLINE);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.hovered.bg_fill = ui::ROW_HOVER_BG;
+    visuals.widgets.hovered.weak_bg_fill = ui::ROW_HOVER_BG;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ORANGE);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.active.bg_fill = ui::SELECT_BG;
+    visuals.widgets.active.weak_bg_fill = ui::SELECT_BG;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ORANGE);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.open.weak_bg_fill = ui::SELECT_BG;
 
     visuals.selection.bg_fill = ui::SELECT_BG;
-    visuals.selection.stroke = Stroke::new(1.0_f32, SPOTIFY_EMERALD);
+    visuals.selection.stroke = Stroke::new(1.5_f32, ORANGE); // focus ring on text inputs
+    visuals.hyperlink_color = ORANGE;
+    visuals.error_fg_color = ui::DANGER;
 
-    // set_visuals() only styles the currently resolved theme; with the default
-    // "follow system" preference a light Windows theme would swap in egui's light visuals.
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.set_visuals_of(egui::Theme::Dark, visuals);
+    // Forced so a dark Windows theme can't swap in egui's dark visuals and wreck contrast.
+    ctx.set_theme(egui::Theme::Light);
+    ctx.set_visuals_of(egui::Theme::Light, visuals);
 
     // One motion knob for the whole UI: 0 disables every transition (Windows "Show animations" off).
-    let animation_time = if storage::system_animations_enabled() { 0.15 } else { 0.0 };
+    let animation_time = if storage::system_animations_enabled() { 0.10 } else { 0.0 };
     ctx.all_styles_mut(|style| style.animation_time = animation_time);
 }
 
@@ -1032,7 +1048,7 @@ impl eframe::App for RustifyApp {
             .resizable(true)
             .default_height(185.0)
             .height_range(160.0..=360.0)
-            .frame(egui::Frame::new().fill(ui::SLATE_DARK).inner_margin(12.0))
+            .frame(egui::Frame::new().fill(ui::PANEL).inner_margin(12.0))
             .show_animated(ctx, self.tag_drawer_open, |ui| {
                 let save_clicked = ui::render_tag_editor_drawer(
                     ui,
@@ -1046,7 +1062,7 @@ impl eframe::App for RustifyApp {
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(CHARCOAL_BG).inner_margin(16.0))
+            .frame(egui::Frame::new().fill(CANVAS).inner_margin(16.0))
             .show(ctx, |ui| match self.active_view {
                 ActiveView::Stats => self.render_stats_view(ui),
                 ActiveView::Playlist(p_idx) => {

@@ -1,4 +1,4 @@
-use crate::ui::{self, CHARCOAL_BG, DANGER, PHOSPHOR_GREEN, RADIUS_SOFT, SLATE_PANEL, SP_4, SP_8, SP_12, SP_16, SPOTIFY_EMERALD, WINAMP_CYAN};
+use crate::ui::{self, CANVAS, DANGER, ORANGE, RADIUS_SOFT, PANEL, SP_4, SP_8, SP_12, SP_16};
 use crate::{Action, ActiveView, Art, RustifyApp, format_secs, storage};
 use eframe::egui::{self, Color32, RichText, Sense, Shape, Stroke, Vec2};
 
@@ -32,7 +32,7 @@ impl RustifyApp {
                 }
             }
         }
-        let tint = custom.as_ref().or(collage.first()).map(|a| a.tint).unwrap_or(SLATE_PANEL);
+        let tint = custom.as_ref().or(collage.first()).map(|a| a.tint).unwrap_or(PANEL);
 
         // Reserve the background slot first so the gradient sits behind the content.
         let bg_slot = ui.painter().add(Shape::Noop);
@@ -43,7 +43,7 @@ impl RustifyApp {
                     offset: [0, 6],
                     blur: 18,
                     spread: 0,
-                    color: Color32::from_black_alpha(150),
+                    color: Color32::from_black_alpha(60),
                 };
                 egui::Frame::new().shadow(shadow).show(ui, |ui| {
                     if let Some(art) = &custom {
@@ -63,9 +63,9 @@ impl RustifyApp {
                         ui.image((art.tex.id(), Vec2::splat(COVER)));
                     } else {
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(COVER), Sense::hover());
-                        ui.painter().rect_filled(rect, 1.0_f32, Color32::BLACK);
-                        ui.painter().rect_stroke(rect, 1.0_f32, Stroke::new(1.0_f32, WINAMP_CYAN), egui::StrokeKind::Inside);
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "PLAYLIST", egui::FontId::monospace(12.0), PHOSPHOR_GREEN);
+                        ui.painter().rect_filled(rect, 2, ui::CARD);
+                        ui.painter().rect_stroke(rect, 2, Stroke::new(1.0_f32, ui::HAIRLINE), egui::StrokeKind::Inside);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "PLAYLIST", egui::FontId::monospace(12.0), ORANGE);
                     }
                 });
 
@@ -79,7 +79,7 @@ impl RustifyApp {
                         ui.horizontal(|ui| {
                             let resp = ui.add(egui::TextEdit::singleline(&mut self.rename_playlist_buf).desired_width(240.0).font(egui::TextStyle::Heading));
                             let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            if ui::hardware_button(ui, "SAVE", Vec2::new(54.0, 24.0), true, SPOTIFY_EMERALD).clicked() || submitted {
+                            if ui::hardware_button(ui, "SAVE", Vec2::new(54.0, 24.0), true, ORANGE).clicked() || submitted {
                                 let trimmed = self.rename_playlist_buf.trim().to_string();
                                 if !trimmed.is_empty() {
                                     if let Some(pl) = self.playlists.get_mut(p_idx) {
@@ -89,19 +89,19 @@ impl RustifyApp {
                                 }
                                 self.renaming_playlist = false;
                             }
-                            if ui::hardware_button(ui, "CANCEL", Vec2::new(62.0, 24.0), false, Color32::GRAY).clicked() {
+                            if ui::hardware_button(ui, "CANCEL", Vec2::new(62.0, 24.0), false, ui::TEXT_MUTED).clicked() {
                                 self.renaming_playlist = false;
                             }
                         });
                     } else {
-                        ui.add(egui::Label::new(RichText::new(&name).size(30.0).strong().color(Color32::WHITE)).truncate());
+                        ui.add(egui::Label::new(RichText::new(&name).size(30.0).strong().color(ui::TEXT)).truncate());
                     }
 
                     ui.label(
                         RichText::new(format!("{track_count} tracks · {}", format_secs(total_secs)))
                             .monospace()
                             .size(11.0)
-                            .color(Color32::LIGHT_GRAY),
+                            .color(ui::TEXT_MUTED),
                     );
                     ui.add_space(SP_12);
 
@@ -113,14 +113,14 @@ impl RustifyApp {
                         }
                         ui.add_space(SP_4);
 
-                        if ui::hardware_button(ui, "+ ADD SONGS", Vec2::new(98.0, 26.0), self.add_songs_modal_open, SPOTIFY_EMERALD).clicked() {
+                        if ui::hardware_button(ui, "+ ADD SONGS", Vec2::new(98.0, 26.0), self.add_songs_modal_open, ORANGE).clicked() {
                             self.add_songs_modal_open = !self.add_songs_modal_open;
                             self.add_songs_filter.clear();
                         }
-                        if ui::hardware_button(ui, "+ FOLDER", Vec2::new(78.0, 26.0), false, WINAMP_CYAN).clicked() {
+                        if ui::hardware_button(ui, "+ FOLDER", Vec2::new(78.0, 26.0), false, ORANGE).clicked() {
                             self.pending.push(Action::Import { folder: true, playlist: Some(p_idx) });
                         }
-                        if ui::hardware_button(ui, "+ FILES", Vec2::new(70.0, 26.0), false, SPOTIFY_EMERALD).clicked() {
+                        if ui::hardware_button(ui, "+ FILES", Vec2::new(70.0, 26.0), false, ORANGE).clicked() {
                             self.pending.push(Action::Import { folder: false, playlist: Some(p_idx) });
                         }
 
@@ -157,8 +157,8 @@ impl RustifyApp {
         });
 
         let rect = resp.response.rect;
-        ui.painter().set(bg_slot, ui::gradient_shape(rect, tint.gamma_multiply(0.45), CHARCOAL_BG, false));
-        ui.painter().rect_stroke(rect, RADIUS_SOFT, Stroke::new(1.0_f32, tint.gamma_multiply(0.25)), egui::StrokeKind::Inside);
+        ui.painter().set(bg_slot, ui::gradient_shape(rect, tint.gamma_multiply(0.2), CANVAS, false));
+        ui.painter().rect_stroke(rect, RADIUS_SOFT, Stroke::new(1.0_f32, ui::HAIRLINE), egui::StrokeKind::Inside);
         ui.add_space(SP_12);
     }
 
@@ -177,20 +177,20 @@ impl RustifyApp {
         let mut confirmed = false;
         let mut cancelled = false;
         let modal = egui::Modal::new(modal_id)
-            .backdrop_color(Color32::from_black_alpha((150.0 * fade) as u8))
-            .frame(egui::Frame::window(&ctx.style()).fill(SLATE_PANEL).inner_margin(SP_16))
+            .backdrop_color(Color32::from_black_alpha((90.0 * fade) as u8))
+            .frame(egui::Frame::window(&ctx.style()).fill(ui::CARD).inner_margin(SP_16))
             .show(ctx, |ui| {
                 ui.set_width(340.0);
                 ui.label(RichText::new("DELETE PLAYLIST").monospace().strong().color(DANGER));
                 ui.add_space(SP_8);
-                ui.label(RichText::new(format!("Delete \"{name}\"?")).size(16.0).color(Color32::WHITE));
-                ui.label(RichText::new("Its songs stay in your library and on disk.").color(Color32::LIGHT_GRAY));
+                ui.label(RichText::new(format!("Delete \"{name}\"?")).size(16.0).color(ui::TEXT));
+                ui.label(RichText::new("Its songs stay in your library and on disk.").color(ui::TEXT_MUTED));
                 ui.add_space(SP_16);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui::hardware_button(ui, "DELETE", Vec2::new(76.0, 26.0), false, DANGER).clicked() {
                         confirmed = true;
                     }
-                    let cancel = ui::hardware_button(ui, "CANCEL", Vec2::new(76.0, 26.0), false, Color32::LIGHT_GRAY);
+                    let cancel = ui::hardware_button(ui, "CANCEL", Vec2::new(76.0, 26.0), false, ui::TEXT_MUTED);
                     if ui.memory(|m| m.focused().is_none()) {
                         cancel.request_focus(); // safe default for Enter
                     }

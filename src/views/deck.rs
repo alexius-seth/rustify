@@ -1,5 +1,5 @@
 use crate::models::{PlaybackState, RepeatMode, Track};
-use crate::ui::{self, Icon, PHOSPHOR_GREEN, SLATE_PANEL, SP_8, SP_12, SPOTIFY_EMERALD, WINAMP_CYAN};
+use crate::ui::{self, Icon, ORANGE, PANEL, SP_8, SP_12};
 use crate::{Action, RustifyApp, format_secs};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Vec2};
 use std::time::Duration;
@@ -17,17 +17,17 @@ impl RustifyApp {
         let elapsed_secs = elapsed.as_secs();
 
         // Cover crossfade; the old texture is released as soon as the fade completes.
-        let fade = ui::progress(ctx, self.art_changed_at, 0.3);
+        let fade = ui::progress(ctx, self.art_changed_at, 0.15);
         if fade >= 1.0 {
             self.prev_art = None;
         }
 
         let bottom_resp = egui::TopBottomPanel::bottom("now_playing_bar")
             .exact_height(92.0)
-            .frame(egui::Frame::new().fill(SLATE_PANEL).inner_margin(SP_12))
+            .frame(egui::Frame::new().fill(PANEL).inner_margin(SP_12))
             .show(ctx, |ui| {
                 // Ambient accent: the cover's color bleeding in from the left edge, blended across track changes.
-                let tint_of = |art: &Option<crate::Art>| art.as_ref().map(|a| a.tint.gamma_multiply(0.22)).unwrap_or(Color32::TRANSPARENT);
+                let tint_of = |art: &Option<crate::Art>| art.as_ref().map(|a| a.tint.gamma_multiply(0.17)).unwrap_or(Color32::TRANSPARENT);
                 let glow_color = tint_of(&self.prev_art).lerp_to_gamma(tint_of(&self.playing_art), fade);
                 if glow_color != Color32::TRANSPARENT {
                     let full = ui.max_rect().expand(SP_12);
@@ -49,14 +49,14 @@ impl RustifyApp {
                                 match prev {
                                     Some(prev) => draw(prev, 1.0),
                                     None => {
-                                        painter.rect_filled(rect, 1.0_f32, Color32::BLACK);
+                                        painter.rect_filled(rect, 2, ui::CARD);
                                     }
                                 }
                                 draw(new, fade);
                             }
                             (prev, None) => {
-                                painter.rect_filled(rect, 1.0_f32, Color32::BLACK);
-                                painter.text(rect.center(), egui::Align2::CENTER_CENTER, "DISC", egui::FontId::monospace(12.0), PHOSPHOR_GREEN);
+                                painter.rect_filled(rect, 2, ui::CARD);
+                                painter.text(rect.center(), egui::Align2::CENTER_CENTER, "DISC", egui::FontId::monospace(12.0), ORANGE);
                                 if let Some(prev) = prev {
                                     draw(prev, 1.0 - fade);
                                 }
@@ -69,14 +69,14 @@ impl RustifyApp {
                         ui.vertical(|ui| {
                             ui.add_space(4.0);
                             if let Some(track) = playing {
-                                ui.add(egui::Label::new(RichText::new(&track.title).size(14.0).strong().color(Color32::WHITE)).truncate());
-                                ui.add(egui::Label::new(RichText::new(&track.artist).color(Color32::LIGHT_GRAY)).truncate());
+                                ui.add(egui::Label::new(RichText::new(&track.title).size(14.0).strong().color(ui::TEXT)).truncate());
+                                ui.add(egui::Label::new(RichText::new(&track.artist).color(ui::TEXT_MUTED)).truncate());
                                 let ext = track.path.extension().and_then(|e| e.to_str()).unwrap_or("AUDIO").to_uppercase();
                                 let khz = track.sample_rate_hz.unwrap_or(44100) as f32 / 1000.0;
-                                ui.label(RichText::new(format!("{ext} · {khz:.1} kHz")).monospace().size(10.5).color(WINAMP_CYAN));
+                                ui.label(RichText::new(format!("{ext} · {khz:.1} kHz")).monospace().size(10.5).color(ORANGE));
                             } else {
-                                ui.label(RichText::new("Nothing playing").size(14.0).strong().color(Color32::WHITE));
-                                ui.label(RichText::new(&self.status_msg).small().color(Color32::GRAY));
+                                ui.label(RichText::new("Nothing playing").size(14.0).strong().color(ui::TEXT));
+                                ui.label(RichText::new(&self.status_msg).small().color(ui::TEXT_MUTED));
                             }
                         });
                     });
@@ -91,27 +91,27 @@ impl RustifyApp {
                             |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
 
-                                if ui::hardware_button(ui, "SHF", Vec2::new(40.0, 26.0), self.shuffle, WINAMP_CYAN)
+                                if ui::hardware_button(ui, "SHF", Vec2::new(40.0, 26.0), self.shuffle, ORANGE)
                                     .on_hover_text("Shuffle")
                                     .clicked()
                                 {
                                     self.shuffle = !self.shuffle;
                                 }
-                                if ui::icon_button(ui, Icon::Previous, btn, false, Color32::WHITE).clicked() {
+                                if ui::icon_button(ui, Icon::Previous, btn, false, ui::TEXT).clicked() {
                                     self.pending.push(Action::Previous);
                                 }
                                 if ui::round_play_button(ui, 36.0, playback_state == PlaybackState::Playing).clicked() {
                                     self.pending.push(Action::TogglePlay);
                                 }
-                                if ui::icon_button(ui, Icon::Stop, btn, false, Color32::WHITE).clicked() {
+                                if ui::icon_button(ui, Icon::Stop, btn, false, ui::TEXT).clicked() {
                                     self.pending.push(Action::Stop);
                                 }
-                                if ui::icon_button(ui, Icon::Next, btn, false, Color32::WHITE).clicked() {
+                                if ui::icon_button(ui, Icon::Next, btn, false, ui::TEXT).clicked() {
                                     self.pending.push(Action::Next);
                                 }
 
                                 let rpt_active = self.repeat_mode != RepeatMode::Off;
-                                let rpt_accent = if self.repeat_mode == RepeatMode::One { PHOSPHOR_GREEN } else { WINAMP_CYAN };
+                                let rpt_accent = if self.repeat_mode == RepeatMode::One { ui::DANGER } else { ORANGE };
                                 if ui::hardware_button(ui, self.repeat_mode.label(), Vec2::new(62.0, 26.0), rpt_active, rpt_accent)
                                     .on_hover_text("Repeat: off → all → one")
                                     .clicked()
@@ -128,11 +128,11 @@ impl RustifyApp {
                             Vec2::new(slider_w + 84.0, 18.0),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
-                                ui.label(RichText::new(format_secs(elapsed_secs)).monospace().small().color(Color32::LIGHT_GRAY));
+                                ui.label(RichText::new(format_secs(elapsed_secs)).monospace().small().color(ui::TEXT_MUTED));
                                 // Fractional seconds so the fill glides instead of stepping once per second.
                                 let mut pos = elapsed.as_secs_f32().min(total_secs as f32);
                                 let max = total_secs.max(1) as f32;
-                                let resp = ui::emerald_slider(ui, &mut pos, max, slider_w, Color32::from_rgb(200, 205, 220));
+                                let resp = ui::emerald_slider(ui, &mut pos, max, slider_w, ORANGE);
                                 if resp.changed() {
                                     self.pending.push(Action::Seek(Duration::from_secs_f32(pos)));
                                 }
@@ -142,24 +142,24 @@ impl RustifyApp {
                                         resp.on_hover_text_at_pointer(format_secs((ratio * max) as u64));
                                     }
                                 }
-                                ui.label(RichText::new(format_secs(total_secs)).monospace().small().color(Color32::LIGHT_GRAY));
+                                ui.label(RichText::new(format_secs(total_secs)).monospace().small().color(ui::TEXT_MUTED));
                             },
                         );
                     });
 
                     // Right: TAG drawer toggle + volume
                     cols[2].with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui::hardware_button(ui, "TAG", Vec2::new(52.0, 28.0), self.tag_drawer_open, PHOSPHOR_GREEN)
+                        if ui::hardware_button(ui, "TAG", Vec2::new(52.0, 28.0), self.tag_drawer_open, ORANGE)
                             .on_hover_text("Tag editor (Esc closes)")
                             .clicked()
                         {
                             self.tag_drawer_open = !self.tag_drawer_open;
                         }
 
-                        let lyr = ui::hardware_button(ui, "LYR", Vec2::new(46.0, 28.0), self.lyrics_open, WINAMP_CYAN)
+                        let lyr = ui::hardware_button(ui, "LYR", Vec2::new(46.0, 28.0), self.lyrics_open, ORANGE)
                             .on_hover_text(if self.lyrics.is_some() { "Lyrics (available for this track)" } else { "Lyrics" });
                         if self.lyrics.is_some() {
-                            ui.painter().circle_filled(lyr.rect.right_top() + Vec2::new(-6.0, 6.0), 2.5, SPOTIFY_EMERALD);
+                            ui.painter().circle_filled(lyr.rect.right_top() + Vec2::new(-6.0, 6.0), 2.5, ORANGE);
                         }
                         if lyr.clicked() {
                             self.lyrics_open = !self.lyrics_open;
@@ -168,7 +168,7 @@ impl RustifyApp {
                         ui.add_space(SP_12);
                         if let Some(audio) = &mut self.audio {
                             let mut vol = audio.volume;
-                            if ui::emerald_slider(ui, &mut vol, 1.0, 96.0, SPOTIFY_EMERALD).changed() {
+                            if ui::emerald_slider(ui, &mut vol, 1.0, 96.0, ORANGE).changed() {
                                 audio.set_volume(vol);
                                 self.muted = vol == 0.0;
                             }
