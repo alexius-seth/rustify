@@ -167,10 +167,14 @@ fn ambient_tint(rgba: &[u8]) -> Color32 {
     Color32::from_rgb((r / w) as u8, (g / w) as u8, (b / w) as u8)
 }
 
-fn load_texture_from_bytes(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<Art> {
+/// Longest edge for list thumbnails, and for the playing cover (full-screen view).
+const THUMB_PX: u32 = 160;
+const COVER_PX: u32 = 640;
+
+fn load_texture_from_bytes(ctx: &egui::Context, name: &str, bytes: &[u8], max_px: u32) -> Option<Art> {
     let dyn_img = image::load_from_memory(bytes).ok()?;
-    let resized = if dyn_img.width() > 160 || dyn_img.height() > 160 {
-        dyn_img.thumbnail(160, 160)
+    let resized = if dyn_img.width() > max_px || dyn_img.height() > max_px {
+        dyn_img.thumbnail(max_px, max_px)
     } else {
         dyn_img
     };
@@ -225,14 +229,14 @@ impl ThumbCache {
     fn image_file(&mut self, ctx: &egui::Context, path: &Path) -> Option<Art> {
         self.get_or_load(path, || {
             let bytes = std::fs::read(path).ok()?;
-            load_texture_from_bytes(ctx, &format!("file:{}", path.display()), &bytes)
+            load_texture_from_bytes(ctx, &format!("file:{}", path.display()), &bytes, THUMB_PX)
         })
     }
 
     fn track_art(&mut self, ctx: &egui::Context, path: &Path) -> Option<Art> {
         self.get_or_load(path, || {
             let bytes = library::extract_cover_bytes(path)?;
-            load_texture_from_bytes(ctx, &format!("track:{}", path.display()), &bytes)
+            load_texture_from_bytes(ctx, &format!("track:{}", path.display()), &bytes, THUMB_PX)
         })
     }
 
@@ -319,6 +323,8 @@ struct RustifyApp {
     sort_col: SortColumn,
     sort_asc: bool,
     tag_drawer_open: bool,
+    /// Theater Now Playing view (also OS full screen).
+    fullscreen: bool,
     tag_editor: TagEditorState,
     muted: bool,
     pre_mute_volume: f32,
@@ -382,6 +388,7 @@ impl RustifyApp {
             sort_col: SortColumn::DefaultOrder,
             sort_asc: true,
             tag_drawer_open: false,
+            fullscreen: false,
             tag_editor: TagEditorState::default(),
             muted: false,
             pre_mute_volume: 0.8,
@@ -506,9 +513,9 @@ impl RustifyApp {
 
     // ---- playback -------------------------------------------------------------------
 
-    fn load_cover(ctx: &egui::Context, name: &str, path: &Path) -> Option<Art> {
+    fn load_cover(ctx: &egui::Context, name: &str, path: &Path, max_px: u32) -> Option<Art> {
         let bytes = library::extract_cover_bytes(path)?;
-        load_texture_from_bytes(ctx, name, &bytes)
+        load_texture_from_bytes(ctx, name, &bytes, max_px)
     }
 
     fn select_track_only(&mut self, ctx: &egui::Context, path: &Path) {
@@ -524,7 +531,7 @@ impl RustifyApp {
         self.selected_cover = if self.playing_path.as_deref() == Some(path) {
             self.playing_art.as_ref().map(|a| a.tex.clone())
         } else {
-            Self::load_cover(ctx, "selected_cover", path).map(|a| a.tex)
+            Self::load_cover(ctx, "selected_cover", path, THUMB_PX).map(|a| a.tex)
         };
         storage::trim_working_set();
     }
@@ -537,7 +544,7 @@ impl RustifyApp {
         // Repeat-one replays keep their art; a new track crossfades from the old cover.
         if self.playing_path.as_deref() != Some(path) {
             self.prev_art = self.playing_art.take();
-            self.playing_art = Self::load_cover(ctx, "playing_cover", &track.path);
+            self.playing_art = Self::load_cover(ctx, "playing_cover", &track.path, COVER_PX);
             self.art_changed_at = ctx.input(|i| i.time);
             self.lyrics = lyrics::load_lyrics_for_track(&track.path);
             self.lyrics_editing = false;
@@ -769,7 +776,7 @@ impl RustifyApp {
 
                 self.tag_editor.load_from_track(&updated);
                 self.tag_editor.set_feedback("Tags & cover saved to file!".to_string(), now);
-                let art = Self::load_cover(ctx, "selected_cover", &updated.path);
+                let art = Self::load_cover(ctx, "selected_cover", &updated.path, if is_playing_file { COVER_PX } else { THUMB_PX });
                 self.selected_cover = art.as_ref().map(|a| a.tex.clone());
                 if is_playing_file {
                     self.playing_art = art;
@@ -975,6 +982,9 @@ impl RustifyApp {
                 self.pending.push(Action::Play(path));
             }
         }
+        if self.fullscreen && pressed(Key::Escape) {
+            self.toggle_fullscreen(ctx);
+        }
         if self.tag_drawer_open && !modal_open && pressed(Key::Escape) {
             self.tag_drawer_open = false;
         }
@@ -1035,42 +1045,46 @@ impl eframe::App for RustifyApp {
         let playing_track = self.playing_path.as_deref().and_then(|p| self.track(p)).cloned();
         let selected_track = self.selected_track_path.as_deref().and_then(|p| self.track(p)).cloned();
 
-        self.render_deck(ctx, playing_track.as_ref(), playback_state, elapsed);
-        self.render_sidebar(ctx, playing_track.as_ref(), playback_state, elapsed);
-        self.render_lyrics_panel(ctx, playing_track.as_ref(), elapsed);
-
         if self.active_view != self.last_view {
             self.last_view = self.active_view;
             self.view_entered_at = ctx.input(|i| i.time);
         }
 
-        egui::TopBottomPanel::bottom("tag_editor_drawer")
-            .resizable(true)
-            .default_height(185.0)
-            .height_range(160.0..=360.0)
-            .frame(egui::Frame::new().fill(ui::PANEL).inner_margin(12.0))
-            .show_animated(ctx, self.tag_drawer_open, |ui| {
-                let save_clicked = ui::render_tag_editor_drawer(
-                    ui,
-                    &mut self.tag_editor,
-                    selected_track.as_ref(),
-                    self.selected_cover.as_ref(),
-                );
-                if save_clicked {
-                    self.save_edited_tags(ctx);
-                }
-            });
+        if self.fullscreen {
+            self.render_fullscreen(ctx, playing_track.as_ref(), playback_state, elapsed);
+        } else {
+            self.render_deck(ctx, playing_track.as_ref(), playback_state, elapsed);
+            self.render_sidebar(ctx, playing_track.as_ref(), playback_state, elapsed);
+            self.render_lyrics_panel(ctx, playing_track.as_ref(), elapsed);
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(CANVAS).inner_margin(16.0))
-            .show(ctx, |ui| match self.active_view {
-                ActiveView::Stats => self.render_stats_view(ui),
-                ActiveView::Playlist(p_idx) => {
-                    self.render_playlist_banner(ctx, ui, p_idx);
-                    self.render_track_table(ui);
-                }
-                ActiveView::AllSongs => self.render_track_table(ui),
-            });
+            egui::TopBottomPanel::bottom("tag_editor_drawer")
+                .resizable(true)
+                .default_height(185.0)
+                .height_range(160.0..=360.0)
+                .frame(egui::Frame::new().fill(ui::PANEL).inner_margin(12.0))
+                .show_animated(ctx, self.tag_drawer_open, |ui| {
+                    let save_clicked = ui::render_tag_editor_drawer(
+                        ui,
+                        &mut self.tag_editor,
+                        selected_track.as_ref(),
+                        self.selected_cover.as_ref(),
+                    );
+                    if save_clicked {
+                        self.save_edited_tags(ctx);
+                    }
+                });
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(CANVAS).inner_margin(16.0))
+                .show(ctx, |ui| match self.active_view {
+                    ActiveView::Stats => self.render_stats_view(ui),
+                    ActiveView::Playlist(p_idx) => {
+                        self.render_playlist_banner(ctx, ui, p_idx);
+                        self.render_track_table(ui);
+                    }
+                    ActiveView::AllSongs => self.render_track_table(ui),
+                });
+        }
 
         self.render_add_songs_modal(ctx);
         self.render_delete_confirm(ctx);
@@ -1142,6 +1156,7 @@ mod tests {
             sort_col: SortColumn::DefaultOrder,
             sort_asc: true,
             tag_drawer_open: false,
+            fullscreen: false,
             tag_editor: TagEditorState::default(),
             muted: false,
             pre_mute_volume: 0.8,

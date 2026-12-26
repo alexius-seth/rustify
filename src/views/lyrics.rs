@@ -59,28 +59,33 @@ impl RustifyApp {
                 // Recessed off-white reading surface.
                 let screen = egui::Frame::new().fill(ui::CANVAS).inner_margin(SP_12).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    if !has_track {
-                        empty_state(ui, "Play a track to see its lyrics.", None);
-                    } else if self.lyrics_editing {
-                        self.lyrics_editor(ui);
-                    } else {
-                        match &self.lyrics {
-                            Some(LyricsData::Synced(_)) => self.synced_view(ui, elapsed),
-                            Some(LyricsData::Plain(text)) => {
-                                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                                    ui.label(RichText::new(text).size(14.0).line_height(Some(22.0)).color(ui::TEXT_MUTED));
-                                });
-                            }
-                            None => {
-                                if empty_state(ui, "No lyrics for this track.\nUpload a .lrc/.txt file or use EDIT to paste them.", Some("UPLOAD LYRICS")) {
-                                    self.pending.push(Action::LyricsUpload);
-                                }
-                            }
-                        }
-                    }
+                    self.lyrics_body(ui, has_track, elapsed);
                 });
                 ui::paint_bevel(ui.painter(), screen.response.rect, true);
             });
+    }
+
+    /// Lyrics content: editor, synced/plain view, or an empty state. Shared with full screen.
+    pub(super) fn lyrics_body(&mut self, ui: &mut egui::Ui, has_track: bool, elapsed: Duration) {
+        if !has_track {
+            empty_state(ui, "Play a track to see its lyrics.", None);
+        } else if self.lyrics_editing {
+            self.lyrics_editor(ui);
+        } else {
+            match &self.lyrics {
+                Some(LyricsData::Synced(_)) => self.synced_view(ui, elapsed),
+                Some(LyricsData::Plain(text)) => {
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.label(RichText::new(text).size(14.0).line_height(Some(22.0)).color(ui::TEXT_MUTED));
+                    });
+                }
+                None => {
+                    if empty_state(ui, "No lyrics for this track.\nUpload a .lrc/.txt file or use EDIT to paste them.", Some("UPLOAD LYRICS")) {
+                        self.pending.push(Action::LyricsUpload);
+                    }
+                }
+            }
+        }
     }
 
     fn synced_view(&mut self, ui: &mut egui::Ui, elapsed: Duration) {
@@ -99,7 +104,7 @@ impl RustifyApp {
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = SP_8;
-            ui.add_space(ui.available_height() * 0.3); // lets the first lines reach the center
+            ui.add_space(SP_8);
             for (i, line) in lines.iter().enumerate() {
                 let (size, color) = match active {
                     Some(a) if a == i => (17.0, ORANGE),
@@ -114,7 +119,10 @@ impl RustifyApp {
                 if resp.clicked() {
                     seek_to = Some(line.timestamp_secs);
                 }
-                if recenter && Some(i) == active {
+                // Scroll only once the active line passes the middle (or leaves the view);
+                // early lines stay put at the top.
+                let view = ui.clip_rect();
+                if recenter && Some(i) == active && (resp.rect.center().y > view.center().y || !view.contains_rect(resp.rect)) {
                     resp.scroll_to_me(Some(egui::Align::Center));
                 }
             }

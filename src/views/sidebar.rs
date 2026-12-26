@@ -1,7 +1,7 @@
 use crate::models::{PlaybackState, Playlist, Track};
 use crate::ui::{self, ORANGE, PANEL, SP_4, SP_8, SP_12};
 use crate::{Action, ActiveView, RustifyApp, format_secs};
-use eframe::egui::{self, Rect, RichText, Sense, Stroke, Vec2, WidgetInfo, WidgetType};
+use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, Vec2, WidgetInfo, WidgetType};
 use std::time::Duration;
 
 const THUMB: f32 = 40.0;
@@ -214,7 +214,7 @@ impl RustifyApp {
             let img_rect = Rect::from_min_size(egui::pos2(rect.left() + SP_8, rect.center().y - THUMB * 0.5), Vec2::splat(THUMB));
             match thumb {
                 Some(art) => {
-                    painter.image(art.tex.id(), img_rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), ui::TEXT);
+                    painter.image(art.tex.id(), img_rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                 }
                 None => {
                     painter.rect_filled(img_rect, 2, ui::CARD);

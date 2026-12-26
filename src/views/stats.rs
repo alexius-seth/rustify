@@ -99,12 +99,12 @@ impl RustifyApp {
                 ("TOTAL PLAYS", format!("{}", up(metrics.total_plays)), ORANGE),
                 ("ALL-TIME", format!("{} min", up(metrics.total_seconds_listened / 60)), ORANGE),
                 ("THIS SESSION", format!("{:02}:{:02}", session / 60, session % 60), ORANGE),
-                ("ENGINE RAM", format!("{:.1} MB", self.cached_ram_mb * k), ui::OLED_TEXT),
+                ("ENGINE RAM", format!("{:.1} MB", self.cached_ram_mb * k), ui::TEXT),
             ];
             for (col, (label, val, accent)) in cols.iter_mut().zip(cards) {
-                let card = egui::Frame::new().fill(ui::OLED_BG).corner_radius(RADIUS_SOFT).inner_margin(SP_12).show(col, |ui| {
+                let card = egui::Frame::new().fill(ui::CARD).stroke(egui::Stroke::new(1.0_f32, ui::HAIRLINE)).corner_radius(RADIUS_SOFT).inner_margin(SP_12).show(col, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new(label).monospace().size(10.0).extra_letter_spacing(1.0).color(ui::OLED_TEXT.gamma_multiply(0.7)));
+                    ui.label(RichText::new(label).monospace().size(10.0).extra_letter_spacing(1.0).color(ui::TEXT_MUTED));
                     ui.add_space(SP_4);
                     ui::lcd_readout(ui, &val, 22.0, accent);
                 });

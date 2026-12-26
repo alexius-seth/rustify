@@ -196,6 +196,8 @@ pub enum Icon {
     Previous,
     Next,
     Speaker { muted: bool },
+    /// Four corner brackets; pointing inward when `on` (exit).
+    Fullscreen { on: bool },
 }
 
 impl Icon {
@@ -208,6 +210,8 @@ impl Icon {
             Icon::Next => "Next track",
             Icon::Speaker { muted: true } => "Unmute",
             Icon::Speaker { muted: false } => "Mute",
+            Icon::Fullscreen { on: false } => "Full screen",
+            Icon::Fullscreen { on: true } => "Exit full screen",
         }
     }
 }
@@ -249,6 +253,17 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 0.0,
                 color,
             );
+        }
+        Icon::Fullscreen { on } => {
+            let stroke = Stroke::new(1.6_f32, color);
+            let (d, l) = (s * 1.1, s * 0.7);
+            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let corner = c + Vec2::new(sx * d, sy * d);
+                // Arms point away from the center (enter) or toward it (exit).
+                let k = if on { 1.0 } else { -1.0 };
+                painter.line_segment([corner, corner + Vec2::new(k * sx * l, 0.0)], stroke);
+                painter.line_segment([corner, corner + Vec2::new(0.0, k * sy * l)], stroke);
+            }
         }
         Icon::Speaker { muted } => {
             let body = c + Vec2::new(-s * 0.6, 0.0);
@@ -404,10 +419,12 @@ pub fn paint_eq_glyph(painter: &egui::Painter, rect: Rect, time: f64, animate: b
 pub fn lcd_readout(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> Response {
     let font = FontId::monospace(size);
     let ghost: String = text.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect();
-    let galley = ui.painter().layout_no_wrap(ghost, font.clone(), LCD_OFF);
+    // Ghost tinted from the lit color, so it reads on both the dark OLED and white cards.
+    let ghost_color = color.gamma_multiply(0.12);
+    let galley = ui.painter().layout_no_wrap(ghost, font.clone(), ghost_color);
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
     let painter = ui.painter();
-    painter.galley(rect.min, galley, LCD_OFF);
+    painter.galley(rect.min, galley, ghost_color);
     painter.text(rect.min, egui::Align2::LEFT_TOP, text, font, color);
     response
 }

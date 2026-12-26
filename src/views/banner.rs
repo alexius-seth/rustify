@@ -39,13 +39,14 @@ impl RustifyApp {
         let resp = egui::Frame::new().inner_margin(SP_16).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                // Daylight drop shadow: short and faint, plus a hairline edge.
                 let shadow = egui::epaint::Shadow {
-                    offset: [0, 6],
-                    blur: 18,
+                    offset: [0, 2],
+                    blur: 6,
                     spread: 0,
-                    color: Color32::from_black_alpha(60),
+                    color: Color32::from_black_alpha(22),
                 };
-                egui::Frame::new().shadow(shadow).show(ui, |ui| {
+                egui::Frame::new().shadow(shadow).fill(ui::CARD).stroke(Stroke::new(1.0_f32, ui::HAIRLINE)).show(ui, |ui| {
                     if let Some(art) = &custom {
                         ui.image((art.tex.id(), Vec2::splat(COVER)));
                     } else if collage.len() >= 4 {
