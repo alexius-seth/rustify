@@ -5,31 +5,33 @@ use eframe::egui::{
 };
 use std::path::PathBuf;
 
-// Hybrid Color Tokens
-pub const CHARCOAL_BG: Color32 = Color32::from_rgb(18, 18, 18); // #121212
-pub const SLATE_PANEL: Color32 = Color32::from_rgb(35, 37, 54); // #232536
-pub const SLATE_DARK: Color32 = Color32::from_rgb(26, 28, 42);
-pub const BEVEL_LIGHT: Color32 = Color32::from_rgb(69, 73, 106); // #45496A
-pub const BEVEL_DARK: Color32 = Color32::from_rgb(17, 18, 27); // #11121B
-pub const PHOSPHOR_GREEN: Color32 = Color32::from_rgb(0, 255, 65); // #00FF41
-pub const SPOTIFY_EMERALD: Color32 = Color32::from_rgb(29, 185, 84); // #1DB954
-pub const WINAMP_CYAN: Color32 = Color32::from_rgb(122, 162, 247); // #7AA2F7
-pub const DANGER: Color32 = Color32::from_rgb(255, 110, 110);
-pub const SELECT_BG: Color32 = Color32::from_rgb(28, 44, 38); // dark emerald tint
-pub const ROW_HOVER_BG: Color32 = Color32::from_rgb(34, 38, 50); // subtle slate
-pub const HOVER_BG: Color32 = Color32::from_rgb(46, 50, 72);
-pub const LCD_OFF: Color32 = Color32::from_rgb(10, 34, 16); // unlit phosphor segments
+// DORFIc color tokens (daylight industrial)
+pub const CANVAS: Color32 = Color32::from_rgb(242, 243, 245); // #F2F3F5
+pub const PANEL: Color32 = Color32::from_rgb(230, 232, 236); // #E6E8EC
+pub const CARD: Color32 = Color32::WHITE;
+pub const HAIRLINE: Color32 = Color32::from_rgb(200, 204, 212); // #C8CCD4
+pub const TEXT: Color32 = Color32::from_rgb(26, 28, 32); // #1A1C20
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(92, 98, 112); // #5C6270
+pub const ORANGE: Color32 = Color32::from_rgb(255, 106, 0); // #FF6A00
+pub const DANGER: Color32 = Color32::from_rgb(230, 57, 40); // #E63928 signal red
+pub const SELECT_BG: Color32 = Color32::from_rgb(255, 232, 214); // #FFE8D6
+pub const ROW_HOVER_BG: Color32 = Color32::from_rgb(228, 231, 236); // #E4E7EC
+pub const OLED_BG: Color32 = Color32::from_rgb(20, 22, 26); // #14161A
+pub const OLED_TEXT: Color32 = Color32::from_rgb(214, 218, 226);
+pub const LCD_OFF: Color32 = Color32::from_rgb(44, 34, 28); // unlit OLED segments
+pub const AMBER: Color32 = Color32::from_rgb(255, 214, 160); // peak-hold caps
 
 // Layout tokens
 pub const SP_4: f32 = 4.0;
 pub const SP_8: f32 = 8.0;
 pub const SP_12: f32 = 12.0;
 pub const SP_16: f32 = 16.0;
-pub const RADIUS_SOFT: u8 = 6;
+pub const RADIUS_SOFT: u8 = 3;
 
 // Motion tokens (seconds)
-pub const ANIM_HOVER: f32 = 0.12;
-pub const ANIM_SLIDE: f32 = 0.22;
+pub const ANIM_HOVER: f32 = 0.06; // crisp detent snaps
+pub const ANIM_ROW: f32 = 0.07;
+pub const ANIM_SLIDE: f32 = 0.10;
 
 /// `secs`, or 0 when the user turned animations off (style.animation_time == 0).
 pub fn anim(ctx: &egui::Context, secs: f32) -> f32 {
@@ -108,23 +110,12 @@ impl TagEditorState {
     }
 }
 
-/// Paints a classic Winamp 3D beveled border (light top/left, dark bottom/right).
+/// Crisp 1 px hardware edge: hairline frame plus a white top highlight (raised)
+/// or a darker top lip (recessed).
 pub fn paint_bevel(painter: &egui::Painter, rect: Rect, pressed: bool) {
-    let (top_left, bottom_right) = if pressed {
-        (BEVEL_DARK, BEVEL_LIGHT)
-    } else {
-        (BEVEL_LIGHT, BEVEL_DARK)
-    };
-
-    let tl = rect.left_top();
-    let tr = rect.right_top();
-    let bl = rect.left_bottom();
-    let br = rect.right_bottom();
-
-    painter.line_segment([tl, tr], Stroke::new(1.2_f32, top_left));
-    painter.line_segment([tl, bl], Stroke::new(1.2_f32, top_left));
-    painter.line_segment([bl, br], Stroke::new(1.2_f32, bottom_right));
-    painter.line_segment([tr, br], Stroke::new(1.2_f32, bottom_right));
+    painter.rect_stroke(rect, 2, Stroke::new(1.0_f32, HAIRLINE), egui::StrokeKind::Inside);
+    let lip = if pressed { TEXT_MUTED.gamma_multiply(0.45) } else { Color32::WHITE };
+    painter.hline(rect.shrink(2.0).x_range(), rect.top() + 1.5, Stroke::new(1.0_f32, lip));
 }
 
 /// Keyboard focus ring shared by all custom-painted widgets.
@@ -133,7 +124,7 @@ pub fn paint_focus(ui: &egui::Ui, response: &Response, radius: u8) {
         ui.painter().rect_stroke(
             response.rect.expand(2.0),
             radius,
-            Stroke::new(1.5_f32, WINAMP_CYAN),
+            Stroke::new(1.5_f32, ORANGE),
             egui::StrokeKind::Outside,
         );
     }
@@ -173,32 +164,26 @@ pub fn hardware_button(
     active: bool,
     accent: Color32,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let (slot, response) = ui.allocate_exact_size(size, Sense::click());
     button_info(&response, label);
 
-    let is_pressed = response.is_pointer_button_down_on() || active;
+    // Key-switch travel: the cap drops 1 px while held.
+    let held = response.is_pointer_button_down_on();
+    let rect = slot.translate(if held { Vec2::new(0.0, 1.0) } else { Vec2::ZERO });
     let hover = hover_t(ui, &response);
     let painter = ui.painter();
-    let bg = if active {
-        Color32::from_rgb(28, 34, 48)
-    } else {
-        Color32::from_rgb(44, 47, 68).lerp_to_gamma(Color32::from_rgb(56, 60, 86), hover)
-    };
+    let bg = if active { CARD.lerp_to_gamma(accent, 0.14) } else { PANEL.lerp_to_gamma(CARD, hover) };
 
-    painter.rect_filled(rect, 1.0_f32, bg);
-    paint_bevel(painter, rect, is_pressed);
+    painter.rect_filled(rect, 2, bg);
+    paint_bevel(painter, rect, held || active);
+    if active || hover > 0.0 {
+        let edge = if active { accent } else { ORANGE.gamma_multiply(hover) };
+        painter.rect_stroke(rect, 2, Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside);
+    }
 
-    let text_color = if active { accent } else { Color32::LIGHT_GRAY.lerp_to_gamma(Color32::WHITE, hover) };
-
-    let offset = if is_pressed { Vec2::new(1.0, 1.0) } else { Vec2::ZERO };
-    painter.text(
-        rect.center() + offset,
-        egui::Align2::CENTER_CENTER,
-        label,
-        FontId::monospace(12.0),
-        text_color,
-    );
-    paint_focus(ui, &response, 1);
+    let text_color = if active { accent } else { TEXT_MUTED.lerp_to_gamma(TEXT, hover) };
+    painter.text(rect.center(), egui::Align2::CENTER_CENTER, label, FontId::monospace(12.0), text_color);
+    paint_focus(ui, &response, 2);
 
     response
 }
@@ -211,6 +196,8 @@ pub enum Icon {
     Previous,
     Next,
     Speaker { muted: bool },
+    /// Four corner brackets; pointing inward when `on` (exit).
+    Fullscreen { on: bool },
 }
 
 impl Icon {
@@ -223,6 +210,8 @@ impl Icon {
             Icon::Next => "Next track",
             Icon::Speaker { muted: true } => "Unmute",
             Icon::Speaker { muted: false } => "Mute",
+            Icon::Fullscreen { on: false } => "Full screen",
+            Icon::Fullscreen { on: true } => "Exit full screen",
         }
     }
 }
@@ -264,6 +253,17 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 0.0,
                 color,
             );
+        }
+        Icon::Fullscreen { on } => {
+            let stroke = Stroke::new(1.6_f32, color);
+            let (d, l) = (s * 1.1, s * 0.7);
+            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let corner = c + Vec2::new(sx * d, sy * d);
+                // Arms point away from the center (enter) or toward it (exit).
+                let k = if on { 1.0 } else { -1.0 };
+                painter.line_segment([corner, corner + Vec2::new(k * sx * l, 0.0)], stroke);
+                painter.line_segment([corner, corner + Vec2::new(0.0, k * sy * l)], stroke);
+            }
         }
         Icon::Speaker { muted } => {
             let body = c + Vec2::new(-s * 0.6, 0.0);
@@ -308,16 +308,16 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: Vec2, active: bool, acce
     let color = if active {
         accent
     } else if response.hovered() {
-        Color32::WHITE
+        TEXT
     } else {
-        Color32::LIGHT_GRAY
+        TEXT_MUTED
     };
-    let offset = if response.is_pointer_button_down_on() || active { Vec2::splat(1.0) } else { Vec2::ZERO };
+    let offset = if response.is_pointer_button_down_on() { Vec2::new(0.0, 1.0) } else { Vec2::ZERO };
     paint_icon(ui.painter(), response.rect.translate(offset), icon, color);
     response
 }
 
-/// Spotify-style round emerald play/pause button.
+/// Round safety-orange play/pause button.
 pub fn round_play_button(ui: &mut egui::Ui, diameter: f32, playing: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
     let icon = if playing { Icon::Pause } else { Icon::Play };
@@ -325,23 +325,20 @@ pub fn round_play_button(ui: &mut egui::Ui, diameter: f32, playing: bool) -> Res
     let hover = hover_t(ui, &response);
     let pressed = response.is_pointer_button_down_on();
     let fill = if pressed {
-        Color32::from_rgb(24, 150, 68)
+        DANGER
     } else {
-        SPOTIFY_EMERALD.lerp_to_gamma(Color32::from_rgb(30, 215, 96), hover)
+        ORANGE.lerp_to_gamma(Color32::from_rgb(255, 128, 32), hover)
     };
-    let radius = diameter * 0.5 * if pressed { 0.94 } else { 1.0 + 0.04 * hover };
+    let center = rect.center() + if pressed { Vec2::new(0.0, 1.0) } else { Vec2::ZERO };
+    let radius = diameter * 0.5;
     let painter = ui.painter();
     if playing {
-        // Breathing ring; frames are already being requested while audio plays.
-        let breath = if ui.style().animation_time == 0.0 { 0.5 } else { (ui.input(|i| i.time) as f32 * 2.4).sin() * 0.5 + 0.5 };
-        painter.circle_stroke(
-            rect.center(),
-            diameter * 0.5 + 2.0 + 1.5 * breath,
-            Stroke::new(1.0_f32, SPOTIFY_EMERALD.gamma_multiply(0.25 + 0.35 * breath)),
-        );
+        // Expanding sonar ring; frames are already being requested while audio plays.
+        let t = if ui.style().animation_time == 0.0 { 0.0 } else { (ui.input(|i| i.time) as f32 * 0.8).fract() };
+        painter.circle_stroke(center, radius + 1.5 + 5.0 * t, Stroke::new(1.0_f32, ORANGE.gamma_multiply(0.6 * (1.0 - t))));
     }
-    painter.circle_filled(rect.center(), radius, fill);
-    paint_icon(painter, Rect::from_center_size(rect.center(), Vec2::splat(radius * 2.0)), icon, Color32::BLACK);
+    painter.circle_filled(center, radius, fill);
+    paint_icon(painter, Rect::from_center_size(center, Vec2::splat(radius * 2.0)), icon, Color32::WHITE);
     paint_focus(ui, &response, (diameter * 0.5) as u8);
     response
 }
@@ -349,13 +346,14 @@ pub fn round_play_button(ui: &mut egui::Ui, diameter: f32, playing: bool) -> Res
 /// Fading hover/selection background for list rows. The accent bar is painted by
 /// the caller so it can slide between rows.
 pub fn paint_row_bg(ui: &egui::Ui, response: &Response, selected: bool) {
-    let sel = ui.ctx().animate_bool_with_time(response.id.with("sel"), selected, anim(ui.ctx(), ANIM_SLIDE));
-    let hover = hover_t(ui, response) * (1.0 - sel);
+    let ctx = ui.ctx();
+    let sel = ctx.animate_bool_with_time(response.id.with("sel"), selected, anim(ctx, ANIM_ROW));
+    let hover = ctx.animate_bool_with_time(response.id.with("hover"), response.hovered(), anim(ctx, ANIM_ROW)) * (1.0 - sel);
     if sel > 0.0 {
-        ui.painter().rect_filled(response.rect, 3, SELECT_BG.gamma_multiply(sel));
+        ui.painter().rect_filled(response.rect, 2, SELECT_BG.gamma_multiply(sel));
     }
     if hover > 0.0 {
-        ui.painter().rect_filled(response.rect, 3, HOVER_BG.gamma_multiply(hover));
+        ui.painter().rect_filled(response.rect, 2, ROW_HOVER_BG.gamma_multiply(hover));
     }
 }
 
@@ -365,7 +363,7 @@ pub fn nav_row(ui: &mut egui::Ui, label: &str, trailing: &str, selected: bool, a
     response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
     paint_row_bg(ui, &response, selected);
     let painter = ui.painter();
-    let text_color = Color32::LIGHT_GRAY.lerp_to_gamma(Color32::WHITE, if selected { 1.0 } else { hover_t(ui, &response) });
+    let text_color = TEXT_MUTED.lerp_to_gamma(TEXT, if selected { 1.0 } else { hover_t(ui, &response) });
     painter.text(
         egui::pos2(rect.left() + SP_12, rect.center().y),
         egui::Align2::LEFT_CENTER,
@@ -379,7 +377,7 @@ pub fn nav_row(ui: &mut egui::Ui, label: &str, trailing: &str, selected: bool, a
             egui::Align2::RIGHT_CENTER,
             trailing,
             FontId::monospace(11.0),
-            if selected { accent } else { Color32::GRAY },
+            if selected { accent } else { TEXT_MUTED },
         );
     }
     paint_focus(ui, &response, 3);
@@ -393,7 +391,7 @@ pub fn section_label(ui: &mut egui::Ui, text: &str) {
             .monospace()
             .size(10.5)
             .extra_letter_spacing(1.2)
-            .color(Color32::GRAY),
+            .color(TEXT_MUTED),
     );
 }
 
@@ -417,28 +415,18 @@ pub fn paint_eq_glyph(painter: &egui::Painter, rect: Rect, time: f64, animate: b
     }
 }
 
-/// Seven-segment-style LCD readout: unlit "8"s ghosted behind the lit digits.
+/// Seven-segment-style OLED readout: unlit "8"s ghosted behind the lit digits.
 pub fn lcd_readout(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> Response {
     let font = FontId::monospace(size);
     let ghost: String = text.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect();
-    let galley = ui.painter().layout_no_wrap(ghost, font.clone(), LCD_OFF);
+    // Ghost tinted from the lit color, so it reads on both the dark OLED and white cards.
+    let ghost_color = color.gamma_multiply(0.12);
+    let galley = ui.painter().layout_no_wrap(ghost, font.clone(), ghost_color);
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
     let painter = ui.painter();
-    painter.galley(rect.min, galley, LCD_OFF);
-    // Soft phosphor bloom: same text, offset by half a pixel at low alpha.
-    painter.text(rect.min + Vec2::new(0.5, 0.5), egui::Align2::LEFT_TOP, text, font.clone(), color.gamma_multiply(0.35));
+    painter.galley(rect.min, galley, ghost_color);
     painter.text(rect.min, egui::Align2::LEFT_TOP, text, font, color);
     response
-}
-
-/// CRT scanlines over `rect`.
-pub fn paint_scanlines(painter: &egui::Painter, rect: Rect) {
-    let stroke = Stroke::new(1.0_f32, Color32::from_black_alpha(70));
-    let mut y = rect.top() + 1.0;
-    while y < rect.bottom() {
-        painter.hline(rect.x_range(), y, stroke);
-        y += 3.0;
-    }
 }
 
 /// Text that scrolls horizontally inside `rect` when it does not fit.
@@ -457,7 +445,7 @@ pub fn marquee(ui: &mut egui::Ui, text: &str, height: f32, color: Color32, time:
     painter.galley(rect.left_top() + Vec2::new(text_w + gap - offset, 0.0), galley, color);
 }
 
-/// Sleek Spotify-style progress/volume bar with emerald fill and hover thumb.
+/// Recessed progress/volume bar with orange fill and a carbon/orange thumb.
 /// The returned response is marked changed when the user moves the value.
 pub fn emerald_slider(
     ui: &mut egui::Ui,
@@ -487,19 +475,20 @@ pub fn emerald_slider(
         Pos2::new(rect.left(), rect.center().y - track_h * 0.5),
         Pos2::new(rect.right(), rect.center().y + track_h * 0.5),
     );
-    painter.rect_filled(track_rect, 3, Color32::from_rgb(60, 63, 82));
+    painter.rect_filled(track_rect, 2, HAIRLINE);
+    painter.hline(track_rect.x_range(), track_rect.top() + 0.5, Stroke::new(1.0_f32, TEXT_MUTED.gamma_multiply(0.35)));
 
     let fill_x = rect.left() + rect.width() * ratio;
     let fill_rect = Rect::from_min_max(track_rect.min, Pos2::new(fill_x, track_rect.max.y));
-    painter.rect_filled(fill_rect, 3, fill_color.lerp_to_gamma(SPOTIFY_EMERALD, grow));
+    painter.rect_filled(fill_rect, 2, fill_color.lerp_to_gamma(ORANGE, grow));
 
-    if grow > 0.0 {
-        painter.circle_filled(Pos2::new(fill_x, rect.center().y), 6.0 * grow, Color32::WHITE);
-    }
+    let thumb = Pos2::new(fill_x, rect.center().y);
+    painter.circle_filled(thumb, 4.0 + 2.0 * grow, TEXT);
+    painter.circle_filled(thumb, 1.5 + 1.0 * grow, ORANGE);
     response
 }
 
-/// Winamp LED spectrum: 16 bands, green → yellow → red, phosphor glow, falling peak caps.
+/// OLED spectrum: 16 orange bands with signal-red tips and falling amber peak caps.
 /// `peaks` persists between frames; levels are synthesized (no FFT tap on the audio).
 pub fn draw_winamp_spectrum(ui: &mut egui::Ui, state: PlaybackState, elapsed_secs: f32, peaks: &mut [f32; 16]) {
     let desired_size = Vec2::new(ui.available_width().max(80.0), 34.0);
@@ -531,20 +520,13 @@ pub fn draw_winamp_spectrum(ui: &mut egui::Ui, state: PlaybackState, elapsed_sec
 
         for s in 0..segments {
             let seg_rect = Rect::from_min_size(Pos2::new(x, seg_top(s)), Vec2::new(bar_width, seg_height));
-            let color = if s < active_segments {
-                if s >= segments - 2 {
-                    Color32::from_rgb(255, 42, 0)
-                } else if s >= segments - 4 {
-                    Color32::from_rgb(255, 255, 0)
-                } else {
-                    Color32::from_rgb(0, 230, 0)
-                }
-            } else {
+            let color = if s >= active_segments {
                 LCD_OFF
+            } else if s >= segments - 2 {
+                DANGER
+            } else {
+                ORANGE
             };
-            if s < active_segments {
-                painter.rect_filled(seg_rect.expand(1.0), 1, color.gamma_multiply(0.18));
-            }
             painter.rect_filled(seg_rect, 1, color);
         }
 
@@ -553,7 +535,7 @@ pub fn draw_winamp_spectrum(ui: &mut egui::Ui, state: PlaybackState, elapsed_sec
             painter.rect_filled(
                 Rect::from_min_size(Pos2::new(x, y - 1.5), Vec2::new(bar_width, 1.5)),
                 0,
-                Color32::from_rgb(200, 255, 210),
+                AMBER,
             );
         }
     }
@@ -575,13 +557,13 @@ pub fn render_tag_editor_drawer(
     let now = ui.input(|i| i.time);
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("TAG EDITOR").monospace().strong().color(WINAMP_CYAN));
-        ui.label(RichText::new("// ID3v2 & VORBIS").monospace().size(10.5).color(Color32::GRAY));
+        ui.label(RichText::new("TAG EDITOR").monospace().strong().color(ORANGE));
+        ui.label(RichText::new("// ID3v2 & VORBIS").monospace().size(10.5).color(TEXT_MUTED));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let age = now - editor.feedback_time;
             if !editor.feedback_msg.is_empty() && age < 3.0 {
                 let alpha = (1.0 - (age - 2.5).max(0.0) * 2.0) as f32;
-                let color = if editor.feedback_msg.starts_with("Error") { DANGER } else { PHOSPHOR_GREEN };
+                let color = if editor.feedback_msg.starts_with("Error") { DANGER } else { ORANGE };
                 ui.label(RichText::new(&editor.feedback_msg).monospace().size(11.0).color(color.gamma_multiply(alpha)));
                 ui.ctx().request_repaint_after_secs(if age < 2.5 { (2.5 - age) as f32 } else { 0.05 });
             }
@@ -594,7 +576,7 @@ pub fn render_tag_editor_drawer(
     let Some(track) = active_track else {
         ui.label(
             RichText::new("Select a track in the table above to inspect or edit its embedded metadata and cover art.")
-                .color(Color32::LIGHT_GRAY),
+                .color(TEXT_MUTED),
         );
         return false;
     };
@@ -611,11 +593,11 @@ pub fn render_tag_editor_drawer(
                 paint_bevel(ui.painter(), resp.rect, false);
             } else {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(art_size), Sense::hover());
-                ui.painter().rect_filled(rect, 1.0_f32, Color32::BLACK);
+                ui.painter().rect_filled(rect, 2, PANEL);
                 paint_bevel(ui.painter(), rect, true);
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "NO ART", FontId::monospace(11.0), Color32::GRAY);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "NO ART", FontId::monospace(11.0), TEXT_MUTED);
             }
-            if hardware_button(ui, "CHANGE ART", Vec2::new(art_size, 22.0), editor.pending_cover_path.is_some(), WINAMP_CYAN).clicked() {
+            if hardware_button(ui, "CHANGE ART", Vec2::new(art_size, 22.0), editor.pending_cover_path.is_some(), ORANGE).clicked() {
                 if let Some(img) = rfd::FileDialog::new()
                     .add_filter("Cover Image", &["png", "jpg", "jpeg"])
                     .pick_file()
@@ -632,7 +614,7 @@ pub fn render_tag_editor_drawer(
         ui.vertical(|ui| {
             let wide = ((ui.available_width() - SP_16 - 90.0) * 0.5).clamp(160.0, 300.0);
             let label = |ui: &mut egui::Ui, text: &str| {
-                ui.label(RichText::new(text).monospace().size(10.5).extra_letter_spacing(1.0).color(Color32::GRAY));
+                ui.label(RichText::new(text).monospace().size(10.5).extra_letter_spacing(1.0).color(TEXT_MUTED));
             };
             egui::Grid::new("tag_editor_fields")
                 .num_columns(2)
@@ -661,7 +643,7 @@ pub fn render_tag_editor_drawer(
                 ui.set_min_width(row_w);
                 let save_label = if dirty { "SAVE TAGS" } else { "SAVED" };
                 let save = ui
-                    .add_enabled_ui(dirty, |ui| hardware_button(ui, save_label, Vec2::new(100.0, 26.0), dirty, SPOTIFY_EMERALD))
+                    .add_enabled_ui(dirty, |ui| hardware_button(ui, save_label, Vec2::new(100.0, 26.0), dirty, ORANGE))
                     .inner
                     .on_hover_text("Ctrl+S");
                 if save.clicked() {
@@ -671,12 +653,11 @@ pub fn render_tag_editor_drawer(
 
                 let file_name = track.path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
-                ui.painter().rect_filled(rect, 1.0_f32, Color32::BLACK);
-                paint_bevel(ui.painter(), rect, true);
-                let mut job = egui::text::LayoutJob::simple_singleline(format!("FILE  {file_name}"), FontId::monospace(10.5), WINAMP_CYAN);
+                ui.painter().rect_filled(rect, 2, OLED_BG);
+                let mut job = egui::text::LayoutJob::simple_singleline(format!("FILE  {file_name}"), FontId::monospace(10.5), OLED_TEXT);
                 job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - SP_12);
                 let galley = ui.painter().layout_job(job);
-                ui.painter().galley(egui::pos2(rect.left() + 6.0, rect.center().y - galley.size().y * 0.5), galley, WINAMP_CYAN);
+                ui.painter().galley(egui::pos2(rect.left() + 6.0, rect.center().y - galley.size().y * 0.5), galley, OLED_TEXT);
                 resp.on_hover_text(track.path.display().to_string());
             });
         });

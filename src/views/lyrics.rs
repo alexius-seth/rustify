@@ -1,8 +1,8 @@
 use crate::lyrics::LyricsData;
 use crate::models::Track;
-use crate::ui::{self, DANGER, SLATE_DARK, SP_4, SP_8, SP_12, SPOTIFY_EMERALD, WINAMP_CYAN};
+use crate::ui::{self, DANGER, CARD, SP_4, SP_8, SP_12, ORANGE};
 use crate::{Action, RustifyApp, format_secs};
-use eframe::egui::{self, Color32, RichText, Sense, Vec2};
+use eframe::egui::{self, RichText, Sense, Vec2};
 use std::time::Duration;
 
 /// Seconds auto-scroll stays paused after the user scrolls the lyrics by hand.
@@ -15,7 +15,7 @@ impl RustifyApp {
             .resizable(true)
             .default_width(300.0)
             .width_range(250.0..=440.0)
-            .frame(egui::Frame::new().fill(SLATE_DARK).inner_margin(SP_12))
+            .frame(egui::Frame::new().fill(CARD).inner_margin(SP_12))
             .show_animated(ctx, self.lyrics_open, |ui| {
                 // Fill the panel: egui stores a panel's size from its content, so narrower
                 // content would make a user-resized panel snap back.
@@ -23,20 +23,20 @@ impl RustifyApp {
 
                 ui::section_label(ui, "LYRICS");
                 let title = playing.map(|t| t.title.as_str()).unwrap_or("Nothing playing");
-                ui.add(egui::Label::new(RichText::new(title).size(16.0).strong().color(Color32::WHITE)).truncate());
+                ui.add(egui::Label::new(RichText::new(title).size(16.0).strong().color(ui::TEXT)).truncate());
                 ui.add_space(SP_8);
 
                 let has_track = playing.is_some();
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(SP_4);
                     ui.add_enabled_ui(has_track, |ui| {
-                        if ui::hardware_button(ui, "UPLOAD .LRC/.TXT", Vec2::new(128.0, 24.0), false, WINAMP_CYAN)
+                        if ui::hardware_button(ui, "UPLOAD .LRC/.TXT", Vec2::new(128.0, 24.0), false, ORANGE)
                             .on_hover_text("Copies the file into Rustify's data folder")
                             .clicked()
                         {
                             self.pending.push(Action::LyricsUpload);
                         }
-                        if ui::hardware_button(ui, "EDIT", Vec2::new(48.0, 24.0), self.lyrics_editing, SPOTIFY_EMERALD).clicked() {
+                        if ui::hardware_button(ui, "EDIT", Vec2::new(48.0, 24.0), self.lyrics_editing, ORANGE).clicked() {
                             self.lyrics_editing = !self.lyrics_editing;
                             if self.lyrics_editing {
                                 self.lyrics_edit_buf = self.lyrics.as_ref().map(LyricsData::to_text).unwrap_or_default();
@@ -51,36 +51,41 @@ impl RustifyApp {
                     });
                 });
                 if !self.lyrics_msg.is_empty() {
-                    let color = if self.lyrics_msg.starts_with("Error") { DANGER } else { SPOTIFY_EMERALD };
+                    let color = if self.lyrics_msg.starts_with("Error") { DANGER } else { ORANGE };
                     ui.label(RichText::new(&self.lyrics_msg).monospace().size(10.5).color(color));
                 }
                 ui.add_space(SP_8);
 
-                // Recessed black screen holding the lyrics.
-                let screen = egui::Frame::new().fill(Color32::BLACK).inner_margin(SP_12).show(ui, |ui| {
+                // Recessed off-white reading surface.
+                let screen = egui::Frame::new().fill(ui::CANVAS).inner_margin(SP_12).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    if !has_track {
-                        empty_state(ui, "Play a track to see its lyrics.", None);
-                    } else if self.lyrics_editing {
-                        self.lyrics_editor(ui);
-                    } else {
-                        match &self.lyrics {
-                            Some(LyricsData::Synced(_)) => self.synced_view(ui, elapsed),
-                            Some(LyricsData::Plain(text)) => {
-                                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                                    ui.label(RichText::new(text).size(14.0).line_height(Some(22.0)).color(Color32::LIGHT_GRAY));
-                                });
-                            }
-                            None => {
-                                if empty_state(ui, "No lyrics for this track.\nUpload a .lrc/.txt file or use EDIT to paste them.", Some("UPLOAD LYRICS")) {
-                                    self.pending.push(Action::LyricsUpload);
-                                }
-                            }
-                        }
-                    }
+                    self.lyrics_body(ui, has_track, elapsed);
                 });
                 ui::paint_bevel(ui.painter(), screen.response.rect, true);
             });
+    }
+
+    /// Lyrics content: editor, synced/plain view, or an empty state. Shared with full screen.
+    pub(super) fn lyrics_body(&mut self, ui: &mut egui::Ui, has_track: bool, elapsed: Duration) {
+        if !has_track {
+            empty_state(ui, "Play a track to see its lyrics.", None);
+        } else if self.lyrics_editing {
+            self.lyrics_editor(ui);
+        } else {
+            match &self.lyrics {
+                Some(LyricsData::Synced(_)) => self.synced_view(ui, elapsed),
+                Some(LyricsData::Plain(text)) => {
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.label(RichText::new(text).size(14.0).line_height(Some(22.0)).color(ui::TEXT_MUTED));
+                    });
+                }
+                None => {
+                    if empty_state(ui, "No lyrics for this track.\nUpload a .lrc/.txt file or use EDIT to paste them.", Some("UPLOAD LYRICS")) {
+                        self.pending.push(Action::LyricsUpload);
+                    }
+                }
+            }
+        }
     }
 
     fn synced_view(&mut self, ui: &mut egui::Ui, elapsed: Duration) {
@@ -99,12 +104,12 @@ impl RustifyApp {
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = SP_8;
-            ui.add_space(ui.available_height() * 0.3); // lets the first lines reach the center
+            ui.add_space(SP_8);
             for (i, line) in lines.iter().enumerate() {
                 let (size, color) = match active {
-                    Some(a) if a == i => (17.0, SPOTIFY_EMERALD),
-                    Some(a) if i < a => (14.0, Color32::from_gray(95)),
-                    _ => (14.0, Color32::from_gray(170)),
+                    Some(a) if a == i => (17.0, ORANGE),
+                    Some(a) if i < a => (14.0, ui::TEXT_MUTED),
+                    _ => (14.0, ui::TEXT),
                 };
                 let text = if line.text.is_empty() { "· · ·" } else { &line.text };
                 let resp = ui
@@ -114,7 +119,10 @@ impl RustifyApp {
                 if resp.clicked() {
                     seek_to = Some(line.timestamp_secs);
                 }
-                if recenter && Some(i) == active {
+                // Scroll only once the active line passes the middle (or leaves the view);
+                // early lines stay put at the top.
+                let view = ui.clip_rect();
+                if recenter && Some(i) == active && (resp.rect.center().y > view.center().y || !view.contains_rect(resp.rect)) {
                     resp.scroll_to_me(Some(egui::Align::Center));
                 }
             }
@@ -133,16 +141,16 @@ impl RustifyApp {
     fn lyrics_editor(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = SP_4;
-            if ui::hardware_button(ui, "SAVE", Vec2::new(52.0, 24.0), true, SPOTIFY_EMERALD).clicked() {
+            if ui::hardware_button(ui, "SAVE", Vec2::new(52.0, 24.0), true, ORANGE).clicked() {
                 self.pending.push(Action::LyricsSave { embed: false });
             }
-            if ui::hardware_button(ui, "SAVE + EMBED", Vec2::new(100.0, 24.0), false, WINAMP_CYAN)
+            if ui::hardware_button(ui, "SAVE + EMBED", Vec2::new(100.0, 24.0), false, ORANGE)
                 .on_hover_text("Also writes the lyrics into the audio file's tags")
                 .clicked()
             {
                 self.pending.push(Action::LyricsSave { embed: true });
             }
-            if ui::hardware_button(ui, "CANCEL", Vec2::new(62.0, 24.0), false, Color32::LIGHT_GRAY).clicked() {
+            if ui::hardware_button(ui, "CANCEL", Vec2::new(62.0, 24.0), false, ui::TEXT_MUTED).clicked() {
                 self.lyrics_editing = false;
             }
         });
@@ -163,10 +171,10 @@ fn empty_state(ui: &mut egui::Ui, msg: &str, button: Option<&str>) -> bool {
     let mut clicked = false;
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.3);
-        ui.label(RichText::new(msg).color(Color32::GRAY));
+        ui.label(RichText::new(msg).color(ui::TEXT_MUTED));
         if let Some(label) = button {
             ui.add_space(SP_12);
-            clicked = ui::hardware_button(ui, label, Vec2::new(120.0, 26.0), false, WINAMP_CYAN).clicked();
+            clicked = ui::hardware_button(ui, label, Vec2::new(120.0, 26.0), false, ORANGE).clicked();
         }
     });
     clicked

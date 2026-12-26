@@ -4,6 +4,7 @@
 mod add_songs;
 mod banner;
 mod deck;
+mod fullscreen;
 mod lyrics;
 mod sidebar;
 mod stats;
